@@ -15,7 +15,7 @@ $release = if (Test-Path "$tools\version.txt") { (Get-Content "$tools\version.tx
 
 function Tell([int]$Percent, [string]$Text) { $line = "$Percent|$Text"; if ($Talk) { [IO.File]::AppendAllText($Talk, "$line`n") } else { $line } }
 function Get-Hash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
-function Get-Version([string]$Folder) { $exe = Join-Path $Folder 'Fallout4.exe'; if (Test-Path -LiteralPath $exe) { $v = (Get-Item -LiteralPath $exe).VersionInfo; '{0}.{1}.{2}.{3}' -f $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart } }
+function Get-Version([string]$Folder) { $exe = [IO.Path]::Combine($Folder, 'Fallout4.exe'); if (Test-Path -LiteralPath $exe) { $v = (Get-Item -LiteralPath $exe).VersionInfo; '{0}.{1}.{2}.{3}' -f $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart } }
 function Get-Record([string]$Folder) {   # one record for each game folder
     $sha = [Security.Cryptography.SHA256]::Create(); $id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Folder.ToUpperInvariant()))).Replace('-', '').Substring(0, 16)
     Join-Path $Records "installed_$id.txt"
@@ -23,16 +23,16 @@ function Get-Record([string]$Folder) {   # one record for each game folder
 function Read-Record([string]$Path) { $r = @{}; if (Test-Path -LiteralPath $Path) { foreach ($l in [IO.File]::ReadAllLines($Path)) { $p = $l.Split('|'); if ($p.Count -eq 2) { $r[$p[1]] = $p[0] } } }; $r }
 function Find-Games {   # Steam, GOG and the old disc version, the supported version first
     $found = @(); $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
-    if ($steam) { $libs = @($steam); $list = Join-Path $steam 'steamapps\libraryfolders.vdf'
+    if ($steam) { $libs = @($steam); $list = [IO.Path]::Combine($steam, 'steamapps\libraryfolders.vdf')   # (not Join-Path here: it fails for a drive that is gone, and Steam goes on listing those)
         if (Test-Path -LiteralPath $list) { $libs += [regex]::Matches([IO.File]::ReadAllText($list), '"path"\s+"([^"]+)"') | ForEach-Object { $_.Groups[1].Value.Replace('\\', '\') } }
-        $found += $libs | ForEach-Object { Join-Path $_ 'steamapps\common\Fallout 4' } }
+        $found += $libs | ForEach-Object { [IO.Path]::Combine($_, 'steamapps\common\Fallout 4') } }
     foreach ($k in 'HKLM:\SOFTWARE\WOW6432Node\GOG.com\Games\1998527297', 'HKLM:\SOFTWARE\WOW6432Node\Bethesda Softworks\Fallout4') {
         $p = Get-ItemProperty $k -ErrorAction SilentlyContinue; foreach ($n in 'path', 'installed path') { if ($p.$n) { $found += $p.$n } } }
-    $found = @($found | ForEach-Object { $_.Replace('/', '\').TrimEnd('\') } | Where-Object { Get-Version $_ } | Select-Object -Unique)
+    $found = @($found | ForEach-Object { $_.Replace('/', '\').TrimEnd('\') } | Where-Object { try { Get-Version $_ } catch {} } | Select-Object -Unique)
     @($found | Where-Object { (Get-Version $_) -eq $wanted }) + @($found | Where-Object { (Get-Version $_) -ne $wanted })
 }
 function Test-Folder([string]$Folder) {   # throws a sentence for the player
-    if (-not $Folder -or -not (Test-Path -LiteralPath (Join-Path $Folder 'Fallout4.exe'))) { throw 'There is no Fallout4.exe in this folder. Choose the folder that has Fallout4.exe in it.' }
+    if (-not $Folder -or -not (Test-Path -LiteralPath ([IO.Path]::Combine($Folder, 'Fallout4.exe')))) { throw 'There is no Fallout4.exe in this folder. Choose the folder that has Fallout4.exe in it.' }
     if (Get-Process Fallout4, Fallout4Launcher -ErrorAction SilentlyContinue) { throw 'Fallout 4 or its launcher is running. Close it, then try again.' }
     try { $probe = Join-Path $Folder ('f4rt_' + [guid]::NewGuid().ToString('N')); [IO.File]::WriteAllText($probe, ''); [IO.File]::Delete($probe) }
     catch { throw 'Windows does not let this setup write into the game folder. Close this window, right-click Install.cmd and choose "Run as administrator".' }
@@ -142,7 +142,7 @@ $pick.Add_Click({ $d = New-Object Windows.Forms.FolderBrowserDialog -Property @{
 $box.Add_TextChanged({ Show-State }); $go.Add_Click({ Start-Work install }); $off.Add_Click({ Start-Work remove })
 $lic.Add_Click({ Start-Process notepad.exe -ArgumentList ('"{0}"' -f (Join-Path (Split-Path -Parent $tools) 'LICENCES.txt')) })
 $w.Add_FormClosing({ if ($script:run) { $_.Cancel = $true; $say.Text = 'Please wait until this is finished.' } })
-$box.Text = if ($Game) { $Game } else { "$(@(Find-Games)[0])" }; Show-State
+$box.Text = if ($Game) { $Game } else { "$(try { @(Find-Games)[0] } catch {})" }; Show-State   # (whatever the search trips over, the window opens and the player can choose the folder)
 if ($Look) {   # (test) a picture of the window: shown beside the screen, never activated
     Add-Type -Namespace F4 -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int how);'
     $w.StartPosition = 'Manual'; $w.Location = '-4000,-4000'; $w.ShowInTaskbar = $false; [void][F4.Win]::ShowWindow($w.Handle, 4); $say.Text = $Talk; $bar.Value = 35; [Windows.Forms.Application]::DoEvents()

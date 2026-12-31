@@ -249,6 +249,16 @@ static std::atomic<unsigned> g_frameTimeFlags{ FrameTimeEnv() };
 extern "C" __declspec(dllexport) unsigned int __cdecl F4RHI_FrameTimeFlags(void) { return g_frameTimeFlags.load(std::memory_order_relaxed); }
 // F4RHI_REFLEX (the block "Latency" further down): markers around the game's Present, the frame start when the game does not tell it, the end of it all.
 extern "C" { static bool ReflexPresentBegin(); static void ReflexPresentEnd(bool marked); static void ReflexGone(); static void ReflexConsole(const char* command); static void FgShotAsk(const char* name); }   // defined inside the file's extern "C" part
+// The game aims at 60 pictures a second divided by iPresentInterval:Display (BSGraphics::CreateD3DAndSwapChain 0x141d17460): with the usual 1 it asks for every 2nd refresh of a 120 Hz display
+// and every 3rd of a 144 Hz one, so 60 and 48 a second at most. Its speed is right at any rate here (F4RHI_FRAMETIME), so 1 now means every refresh. 2 and more, set by hand, stay
+// as the game works them out. A driver with vertical sync forced on hides all of this. F4RHI_SYNC=n: that interval, whatever the game asks for.
+static bool PresentIntervalIsOne() { __try { const char* const s = reinterpret_cast<const char*>(GetModuleHandleA(nullptr)) + 0x384fcb0, * const name = *reinterpret_cast<const char* const*>(s + 0x10); return name && !strcmp(name, "iPresentInterval:Display") && *reinterpret_cast<const UINT*>(s + 8) == 1; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
+static UINT EveryRefresh(UINT asked)
+{
+    static const bool one = PresentIntervalIsOne(); static std::atomic<bool> said{ false };
+    if (!said.exchange(true)) Log("present: the game asks for a picture at every %u. refresh of the display; %s", asked, one ? "it gets every refresh (iPresentInterval=1)" : "kept (iPresentInterval is not 1)");
+    return one ? 1 : asked;
+}
 class ProxySwapChain final : public IDXGISwapChain {
 public:
     ProxySwapChain(ComPtr<IDXGISwapChain3> real, const DXGI_SWAP_CHAIN_DESC& asked, UINT realFlags)
@@ -316,7 +326,7 @@ public:
     HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override
     {
         if (flags & DXGI_PRESENT_TEST) return m_real->Present(sync, flags);
-        { static int over = -2; if (over == -2) { char e[8]; over = GetEnvironmentVariableA("F4RHI_SYNC", e, sizeof e) ? atoi(e) : -1; if (over >= 0) Log("present: sync interval %d from F4RHI_SYNC (the game asks for %u)", over, sync); } if (over >= 0) sync = (UINT)over; }   // F4RHI_SYNC=0: measurements with frames presented but not held to the display's rate
+        { static int over = -2; if (over == -2) { char e[8]; over = GetEnvironmentVariableA("F4RHI_SYNC", e, sizeof e) ? atoi(e) : -1; if (over >= 0) Log("present: sync interval %d from F4RHI_SYNC (the game asks for %u)", over, sync); } if (over >= 0) sync = (UINT)over; else if (sync > 1) sync = EveryRefresh(sync); }   // F4RHI_SYNC=0: measurements with frames presented but not held to the display's rate
         FrameCap();
         m_stats.Frame(m_real3 ? "D3D11On12" : g.mode == 2 ? "two devices" : g.mode == 3 ? "native Direct3D 12" : "Direct3D 11");
         if (!m_real3) { const bool marked = ReflexPresentBegin(); const HRESULT hrp = m_real->Present(sync, flags); ReflexPresentEnd(marked); return hrp; }   // both do nothing unless F4RHI_REFLEX or F4RHI_FG is on
@@ -4134,9 +4144,9 @@ extern "C++" {
 static void RtNextEndOfFrame(void* rendererData, void* renderTargetManager);
 static void FwdClear();   // forward surfaces (F4RHI_DXIL_RT), further down
 static void FogTick();   // F4RHI_FOG_FAR, further down
-namespace metal { static void Start(); static void Tick(); static float knobs[4]; } static void ColourTick(); static float g_bounceGrey = 0; static float g_rrHue = 1;   // F4RHI_HDR_COLOUR, F4RHI_FAR_COLOUR, F4RHI_GI_COLOUR (1 - the share), further down
+namespace metal { static void Start(); static bool Marks(); static void Tick(); static float knobs[4]; } static void ColourTick(); static float g_bounceGrey = 0; static float g_rrHue = 1;   // F4RHI_HDR_COLOUR, F4RHI_FAR_COLOUR, F4RHI_GI_COLOUR (1 - the share), further down
 namespace fovopt { static void Tick(); }      // F4RHI_FOV_FIRST, F4RHI_FOV_THIRD: camera/fov.inl
-namespace bumps { static void Tick(); }       // F4RHI_SPRINTCAM: camera/bumps.inl
+namespace bumps { static void Tick(); } namespace doorstep { static void Tick(); }   // F4RHI_SPRINTCAM: camera/bumps.inl; F4RHI_DOORSTEP: camera/doorstep.inl
 namespace stuck { static void Tick(); } namespace tpose { static void Tick(); } namespace walk { static void Tick(); } namespace reload { static void Tick(); } namespace landed { static void Tick(); } namespace twice { static void Tick(); }   // faults of the original game: gamefix/
 namespace fargrass { static void Tick(); }   // F4RHI_GRASS_FAR: grass/far_grass.inl
 extern "C++" { namespace campath { static void Tick(); static void Counter(const game::RendererData* rd); static bool WalkTo(const char* s); static bool Holding(); } namespace optwin { static void Frame(const game::RendererData* rd); static void FrameStart(); static bool Console(const char* c); } }   // F4RHI_PATH, F4RHI_COUNTER: camera/path.inl; options/options_window.inl
@@ -4160,7 +4170,7 @@ static void PostScalePresent();   // dlss/menu_scale.inl (F4RHI_POSTSCALE, F4RHI
 __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* renderTargetManager, void* mainContext)
 {
     joblog::FrameMark jobFrame; hitchrep::Frame(); hitch::Scope hsFrame(hitch::kDllOther);   // hitch: the frame's line, then this function's own time
-    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); bumps::Tick(); stuck::Tick(); tpose::Tick(); walk::Tick(); reload::Tick(); landed::Tick(); twice::Tick(); campath::Tick(); classic::Frame();   // hitch
+    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); bumps::Tick(); doorstep::Tick(); stuck::Tick(); tpose::Tick(); walk::Tick(); reload::Tick(); landed::Tick(); twice::Tick(); campath::Tick(); classic::Frame();   // hitch
     { static bool profAsked = false; if (!profAsked && OnMainThread()) { profAsked = true; if (EnvIs("F4RHI_PROFILE", "1")) prof::Start(); } }
     { static bool stacksAsked = false; if (!stacksAsked) { stacksAsked = true; char t[16]; if (GetEnvironmentVariableA("F4RHI_STACKS", t, sizeof t) && atoi(t) > 0) prof::StartStacks(atoi(t)); } }
     static int on = 0; static bool wasDown = false, said = false, envRead = false;
@@ -6744,6 +6754,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
 #include "classic/camera.inl"    // the classic mode: its camera, mouse and ears
 #include "classic/visibility.inl" // ... what the game leaves out because its own camera could not see it
 #include "gamefix/tpose.inl"     // F4RHI_TPOSEFIX
+#include "camera/doorstep.inl"  // F4RHI_DOORSTEP
 #include "gamefix/reload.inl"    // F4RHI_RELOADFIX (enters a function as the file above does)
 #include "materials/metal.inl"    // which materials are metal (F4RHI_METAL)
 #include "classic/cutobj.inl"    // ... which placed object every drawn triangle belongs to

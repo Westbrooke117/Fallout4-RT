@@ -9,7 +9,7 @@ newest version of the game again.
 For ray tracing you need a GeForce RTX, a
 Radeon RX 6000 or newer, or an Intel Arc GPU.
 
-1. Open the [releases page](https://github.com/theSchizz92/Fallout4-RT/releases) and download `Fallout4-RT-1.4.3.zip`.
+1. Open the [releases page](https://github.com/theSchizz92/Fallout4-RT/releases) and download `Fallout4-RT-1.4.4.zip`.
 2. Unpack the zip file (right-click, "Extract All").
 3. Close Fallout 4 and double-click `Install.cmd` in the unpacked folder.
 4. Check the game folder and click "Install". It takes one to two minutes.
@@ -24,7 +24,7 @@ on your PC, from your own copy. If something is wrong, look at `f4rhi.log` in th
 
 | Branch | What it is |
 |---|---|
-| [`f4rhi-1.4`](https://github.com/theSchizz92/Fallout4-RT/tree/f4rhi-1.4) | **the current version, this page: 1.4.3, 12/30/2026.** New fixes go here. [Release notes](docs/release/RELEASE_NOTES_1.4.md) |
+| [`f4rhi-1.4`](https://github.com/theSchizz92/Fallout4-RT/tree/f4rhi-1.4) | **the current version, this page: 1.4.4, 12/31/2026.** New fixes go here. [Release notes](docs/release/RELEASE_NOTES_1.4.md) |
 | [`f4rhi-1.3`](https://github.com/theSchizz92/Fallout4-RT/tree/f4rhi-1.3) | **outdated, no more fixes.** Everything in it is in 1.4. [Release notes](docs/release/RELEASE_NOTES_1.3.md) |
 | [`fallout-classic`](https://github.com/theSchizz92/Fallout4-RT/tree/fallout-classic) | Fallout 4 played like the first two Fallouts, on top of version 1.2. It gets fixes of its own |
 | [`f4rhi-1.2`](https://github.com/theSchizz92/Fallout4-RT/tree/f4rhi-1.2) | **outdated, no more fixes.** No metal, and all our settings as rows in the game's own list. [Release notes](docs/release/RELEASE_NOTES_1.2.md) |
@@ -53,6 +53,16 @@ out in Direct3D 12 by a module of our own (`f4rhi.dll`, source in `rhi\`), and o
 - fixes for running above 60 frames a second and under a render scale (timer, loading screens, Pip-Boy, pause menu,
   VATS, sun glare);
 - our settings in a window of their own, opened from the game's Settings > Display or with F10.
+
+### New in 1.4.4
+
+- **Metal weapons are no longer too white.** With "Metal surfaces" on, every gun reflected like bare steel. Now each weapon reflects as strongly as its own textures say.
+- **The grass file has a button.** Options window (F10) > "Air and water" > "Grass file" > "Build". It takes about 10 minutes. After that "Grass distance" shows grass farther out.
+- **More than 60 frames a second without changing a setting.** The original game holds itself to 60 or less, also on a 120 or 144 Hz display. The cause is confirmed, and this is a high-confidence fix. Reported by DS922 and Harze2k.
+- **No jerk in the first-person view when you run through a sliding door.**
+- **AMD's Ray Regeneration (Radeon RX 9000) without bright dots, and with steadier light.** A player with an RX 9070 XT confirms that the dots are gone.
+- **A crash less.** The game sometimes asks for a texture in a way that ended in "device lost". Found and repaired by warny.
+- **The setup opens again if Steam lists a library on a drive that no longer exists.** Found by corestudiosgames.
 
 ### New in 1.4.3
 
@@ -229,7 +239,7 @@ Set-ExecutionPolicy -Scope Process Bypass
    ```
 
 4. **Optional, after installing: the grass file** for the setting "Grass distance" (without it the grass keeps the
-   game's own distance and nothing else changes). Close the game and run, once:
+   game's own distance and nothing else changes). The button "Build" on the page "Air and water" of the options window makes it. From outside the game: close the game and run, once:
 
    ```powershell
    powershell -File devtools\build_grass.ps1 -Folder <your Fallout 4 folder>

@@ -49,6 +49,11 @@ int main()
         word("press 0 52"); word("press 0 52"); CHECK(is("F4RHI_RTREFLECT", "0"));
         word("page 1"); word("picture NUL 3840 2160"); word("page 4"); word("row 2"); strcpy_s(file, room, ""); sprintf_s(w, "picture %scard_%s.bmp 3840 2160", path, k.picture); CHECK(word(w)); strcpy_s(file, room, "f4rhi.dll");
     }
+    // the button "Grass file" under "Grass distance": left and right do nothing, the first press asks, the second starts (refused here: no renderer), and the panel is closed by a key, the window with it
+    { char w[MAX_PATH + 48]; const auto Picture = [&](const char* name) { strcpy_s(file, room, ""); sprintf_s(w, "picture %sgrass_%s.bmp 3840 2160", path, name); CHECK(word(w)); strcpy_s(file, room, "f4rhi.dll"); };
+      word("page 3"); word("row 8"); Picture("distance"); word("row 9"); word("press 0 27"); word("press 0 25"); CHECK(is("F4RHI_GRASS_FAR", "0")); Picture("row"); word("press 0 d"); Picture("asked"); word("press 0 26"); word("press 0 28"); word("press 0 d"); CHECK(word("page 3")); word("row 9");
+      word("press 0 d"); word("press 0 d"); Picture("refused"); word("press 0 28"); word("press 0 1b"); CHECK(!word("page 3")); CHECK(change(0xFF4000F0u, 2.0) == 1); CHECK(word("page 3")); CHECK(is("F4RHI_GRASS_FAR", "0"));
+      word("page 4"); word("row 6"); Picture("framegen"); word("page 3"); word("grass 1 0"); Picture("begins"); word("grass 3 67"); Picture("works"); word("press 0 d"); CHECK(word("page 3")); word("press 0 1b"); Picture("cancel"); CHECK(word("page 3")); word("grass 6 182"); Picture("done"); word("press 0 d"); CHECK(!word("page 3")); CHECK(change(0xFF4000F0u, 2.0) == 1); }
     // a click on Close
     word("page 0"); word("picture NUL 3840 2160"); CHECK(word("mouse 1400 1570")); CHECK(!word("page 1"));
     printf("options window test: %s\n", g_fail ? "FAILED" : "passed"); return g_fail ? 1 : 0;

@@ -7,9 +7,11 @@
 //   F4RHI_GRASS_BUILD=x0,y0,x1,y1[,World] : makes f4rhi_grass.bin in the game folder: visits the cells of that rectangle one
 //     loaded block after the other (console "cow") and writes down the grass the game itself grew there. For a copy of the
 //     game that nobody plays; no save is made or needed. The file is derived from the game's data: it is not to be shared.
+//   The options window has a button that does the same in the running game ("Grass file"): see Job below.
 // Grass is instanced: BGSGrassManager keeps one BSMultiStreamInstanceTriShape for each kind of grass and block of 12 x 12
 // cells (LoadGrassType 0x140192910), and each patch is a group in it: a box and 32 bytes a blade (AddGroup 0x141cc3670,
 // RemoveGroup 0x141cc4400). Group numbers and the shapes are the only things held here.
+extern "C++" { static void GrassFileReady(); }   // options/options_window.inl: the row "Grass distance" goes on if it was off
 namespace fargrass {
 static char* Exe() { static char* const e = reinterpret_cast<char*>(GetModuleHandleA(nullptr)); return e; }
 static char* Manager() { return *reinterpret_cast<char**>(Exe() + 0x58d0a98); }
@@ -61,7 +63,7 @@ static bool ReadType(const CellGrass* k, FileType* t, char name[256])
         const char* s = k->name ? k->name + 0x18 : ""; if (!_strnicmp(s, "meshes\\", 7)) s += 7; const size_t n = strnlen(s, 254); memcpy(name, s, n); name[n] = 0; t->nameLength = (unsigned char)(n + 1); return n > 4;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-struct Maker { bool on = false, asked = false; int x0, y0, x1, y1, cx, cy; char world[64] = "Commonwealth"; double since = 0, changed = 0; UINT last = ~0u; FILE* f = nullptr; int cells = 0, empty = 0, missed = 0, away = 0; UINT64 blades = 0, bytes = 0; ComPtr<ID3D11Buffer> back; UINT backSize = 0; };
+struct Maker { bool on = false, asked = false, sent = false, border = false, borderWas = false; double sentAt = 0, frameAt = 0, freeAt = 0; int done = 0; int x0, y0, x1, y1, cx, cy; char world[64] = "Commonwealth"; double since = 0, changed = 0; UINT last = ~0u; FILE* f = nullptr; int cells = 0, empty = 0, missed = 0, away = 0; UINT64 blades = 0, bytes = 0; ComPtr<ID3D11Buffer> back; UINT backSize = 0; };
 static Maker mk;
 static bool WriteCell(const Place& at, int x, int y)
 {
@@ -92,10 +94,9 @@ static void MakeTick()   // one loaded block after the other: go there, wait unt
         Log("grass file: cells %d,%d to %d,%d of %s", mk.x0, mk.y0, mk.x1, mk.y1, mk.world);
     }
     if (!mk.on) return; Place p; const double now = NowMs(); if (!Here(&p)) return;   // (the first outdoor place starts it: the console list or a save brings the game there)
-    static bool sent = false; static double sentAt = 0;
-    static double frameAt = 0, freeAt = 0; if (now - frameAt > 300) freeAt = now; frameAt = now;   // the end of the last load: the game stands still while it loads
+    bool& sent = mk.sent; double& sentAt = mk.sentAt, & frameAt = mk.frameAt, & freeAt = mk.freeAt; if (now - frameAt > 300) freeAt = now; frameAt = now;   // the end of the last load: the game stands still while it loads
     static const auto console = reinterpret_cast<void (*)(const char*)>(Exe() + 0x125b4a0);
-    static bool border = false; if (!border) { border = true; console("setini \"bBorderRegionsEnabled:General\" 0"); }   // the map's border sends the player back; in memory only
+    if (!mk.border) { mk.border = true; mk.borderWas = HoldSettingOn(Exe() + 0x3795e10, "bBorderRegionsEnabled:General") == 0; console("setini \"bBorderRegionsEnabled:General\" 0"); }   // the map's border sends the player back; in memory only
     if (!sent) { char cmd[128]; sprintf_s(cmd, "cow %s %d %d", mk.world, mk.cx, mk.cy); console(cmd); sent = true; sentAt = freeAt = now; mk.since = 0; return; }
     if (p.x != mk.cx || p.y != mk.cy) { if (now - freeAt > 6000) { ++mk.away; Log("grass file: %d,%d was not reached (at %d,%d)", mk.cx, mk.cy, p.x, p.y); goto next; } mk.since = 0; return; }
     if (!mk.since) { mk.since = mk.changed = now; mk.last = ~0u; }
@@ -105,24 +106,28 @@ static void MakeTick()   // one loaded block after the other: go there, wait unt
     fflush(mk.f);
 next:
     Log("grass file: block %d,%d done after %.1f s; %d cells so far (%d without grass), %llu blades, %.1f MB, %d patches missed", mk.cx, mk.cy, (now - sentAt) / 1000, mk.cells, mk.empty, mk.blades, mk.bytes / 1048576.0, mk.missed);
-    sent = false; mk.cx += 5; if (mk.cx - 2 > mk.x1) { mk.cx = mk.x0 + 2; mk.cy += 5; if (mk.cy - 2 > mk.y1) { mk.on = false; fclose(mk.f); mk.f = nullptr; Log("grass file: finished; %d blocks not reached", mk.away); } }
+    sent = false; ++mk.done; mk.cx += 5; if (mk.cx - 2 > mk.x1) { mk.cx = mk.x0 + 2; mk.cy += 5; if (mk.cy - 2 > mk.y1) { mk.on = false; fclose(mk.f); mk.f = nullptr; Log("grass file: finished; %d blocks not reached", mk.away); } }
 }
 
 // ---- drawing from it ----
 struct Kept { char* shape; UINT group; };
 struct Cell { int x, y; const unsigned char* next = nullptr; UINT types = 0, groups = 0; char* shape = nullptr; std::vector<Kept> kept; bool leaving = false; };
-struct Drawer { int radius = 0; std::atomic<int> file{ 0 }; std::unordered_map<UINT64, const unsigned char*> index; std::vector<std::unique_ptr<Cell>> cells; UINT world = 0; int x = 1 << 20, y = 0; UINT64 added = 0, removed = 0, blades = 0; double ms = 0; float base = 0; UINT64 orphanAt = 0; };
+struct Drawer { int radius = 0; std::atomic<int> file{ 0 }; std::unordered_map<UINT64, const unsigned char*> index; std::vector<std::unique_ptr<Cell>> cells; UINT world = 0; int x = 1 << 20, y = 0; UINT64 added = 0, removed = 0, blades = 0; double ms = 0; float base = 0; UINT64 orphanAt = 0; HANDLE handle = INVALID_HANDLE_VALUE, map = nullptr; const void* view = nullptr; };
 static Drawer dr;
 static UINT64 Key(UINT world, int x, int y) { return (UINT64)world << 32 | (UINT)(unsigned short)x << 16 | (unsigned short)y; }
 static void OpenFile()   // on a thread of its own: the file is mapped and its records listed
 {
     dr.file = 1; std::thread([] {
         const HANDLE f = CreateFileW(FilePath(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); LARGE_INTEGER size = {}; const unsigned char* p = nullptr;
-        if (f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &size) && size.QuadPart) { const HANDLE m = CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr); if (m) p = static_cast<const unsigned char*>(MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0)); }
+        if (f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &size) && size.QuadPart) { const HANDLE m = CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr); if (m) p = static_cast<const unsigned char*>(MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0)); dr.map = m; } dr.handle = f; dr.view = p;
         if (!p) { Log("grass: no f4rhi_grass.bin beside the game: the grass stays at the game's own distance (F4RHI_GRASS_FAR)"); dr.file = 3; return; }
         UINT64 at = 0; __try { while (at + sizeof(FileCell) <= (UINT64)size.QuadPart) { const FileCell* c = reinterpret_cast<const FileCell*>(p + at); if (c->mark != kMark || c->bytes < sizeof(FileCell) || at + c->bytes > (UINT64)size.QuadPart) break; [&] { dr.index[Key(c->world, c->x, c->y)] = p + at; }(); at += c->bytes; } } __except (EXCEPTION_EXECUTE_HANDLER) {}
         Log("grass: f4rhi_grass.bin holds %zu cells, %.1f MB", dr.index.size(), at / 1048576.0); dr.file = dr.index.empty() ? 3 : 2;
     }).detach();
+}
+static void CloseFile()   // nothing drawn from it is left and it is not being opened: a new one can take its place
+{
+    if (dr.view) UnmapViewOfFile(dr.view); if (dr.map) CloseHandle(dr.map); if (dr.handle != INVALID_HANDLE_VALUE) CloseHandle(dr.handle); dr.view = nullptr; dr.map = nullptr; dr.handle = INVALID_HANDLE_VALUE; dr.index.clear(); dr.file = 0;
 }
 static char* ShapeFor(const FileType* t, const char* name, int x, int y)
 {
@@ -162,10 +167,66 @@ static void Step(double budget)   // adds and removes patches until the time is 
         ++i;
     }
 }
+// ---- "Build the grass file" of the options window ----
+// The same recording inside the game the player has started: back to the main menu (as the pause menu goes there, without its exit save), into the Commonwealth by the console, over the
+// map block by block, back to the main menu. Nobody can press a key meanwhile (optwin has the input and shows how far it is), so the game has no occasion for a save of its own.
+// The new file is written beside the old one and takes its place only when it is whole.
+struct Job {
+    enum Phase { kNone, kMenu, kGo, kMake, kStop, kBack, kDone } phase = kNone; double at = 0, calm = 0, from = 0, moved = 0; int done = 0, blocks = 0, seen = 0; bool good = false, gone = false, active = false, asked = false; char what[256] = "";
+};
+static Job job; static const int kWhole[4] = { -36, -36, 33, 28 };   // the playable Commonwealth with a margin
+static const wchar_t* NewPath() { static wchar_t p[MAX_PATH]; if (!p[0]) { wcscpy_s(p, FilePath()); wcscat_s(p, L".new"); } return p; }
+static bool Busy() { return job.phase != Job::kNone; }   // the panel is up: work or its result
+static UINT64 FileSize(FILETIME* when = nullptr) { WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExW(FilePath(), GetFileExInfoStandard, &d)) return 0; if (when) *when = d.ftLastWriteTime; return (UINT64)d.nFileSizeHigh << 32 | d.nFileSizeLow; }
+static void To(Job::Phase p) { job.phase = p; job.at = NowMs(); job.calm = 0; job.asked = false; }
+static void Result(bool good, const char* what) { job.good = good; strcpy_s(job.what, what); Log("grass file (options window): %s: %s", good ? "built" : "not built", what); }
+static void Drop() { if (mk.f) { fclose(mk.f); mk.f = nullptr; } mk.on = false; if (!job.good) DeleteFileW(NewPath()); }
+static void JobStart()   // the button. Main thread
+{
+    if (Busy() || mk.on) return; job = Job(); To(Job::kDone); ULARGE_INTEGER room = {}; wchar_t folder[MAX_PATH]; wcscpy_s(folder, FilePath()); *wcsrchr(folder, L'\\') = 0;
+    if (g.mode != 3) { Result(false, "This needs the renderer's normal mode (F4RHI_MODE=native)."); return; }
+    if (GetDiskFreeSpaceExW(folder, &room, nullptr, nullptr) && room.QuadPart < 400ull << 20) { Result(false, "There is not enough free disk space. The file needs about 220 MB."); return; }
+    mk = Maker(); mk.asked = true; if (_wfopen_s(&mk.f, NewPath(), L"wb") || !mk.f) { mk.f = nullptr; Result(false, "The game folder cannot be written to."); return; }
+    mk.x0 = kWhole[0]; mk.y0 = kWhole[1]; mk.x1 = kWhole[2]; mk.y1 = kWhole[3]; mk.cx = mk.x0 + 2; mk.cy = mk.y0 + 2; job.blocks = ((mk.x1 - mk.x0) / 5 + 1) * ((mk.y1 - mk.y0) / 5 + 1); To(Job::kMenu); Log("grass file (options window): started, %d blocks", job.blocks);
+}
+static void JobKey(bool back)   // Esc or B; Enter, A or the mouse
+{
+    if (job.phase == Job::kDone) { job.phase = Job::kNone; return; } if (!back || job.phase >= Job::kStop) return; if (!job.asked) { job.asked = true; return; }
+    const bool out = job.phase != Job::kMenu; Result(false, "Cancelled. Nothing was changed."); Drop(); To(out ? Job::kStop : Job::kDone);
+}
+static void JobTick()   // once a frame, on the game's main thread
+{
+    if (job.phase == Job::kNone || job.phase == Job::kDone) return; const double now = NowMs(), t = now - job.at; static const auto console = reinterpret_cast<void (*)(const char*)>(Exe() + 0x125b4a0); char* const active = Exe() + 0x378e610;
+    const bool loading = classic::MenuNamed(0x204b6d0), menu = classic::MenuNamed(0x204b970) && !loading; const auto Leave = [] { __try { if (char* const m = *reinterpret_cast<char**>(Exe() + 0x5aa4278)) m[0x25] = 1; } __except (EXCEPTION_EXECUTE_HANDLER) {} };   // Main's "reset the game": what the pause menu sets for "main menu"
+    switch (job.phase) {
+    case Job::kMenu:
+        if (!menu) { job.calm = 0; if (!job.gone && !loading) { job.gone = true; Leave(); } if (t > 120000) { Result(false, "The main menu could not be reached."); Drop(); To(Job::kDone); } return; }
+        if (!job.calm) job.calm = now; if (now - job.calm < 3000 || !dr.cells.empty() || dr.file == 1) return;   // what was drawn from the old file is gone first
+        if (HoldSettingOn(active, "bAlwaysActive:General") == 1) job.active = true;   // goes on while the player uses another window
+        console("tgm"); console("tcai"); console("coc FaneuilHallExt"); To(Job::kGo); return;
+    case Job::kGo: { Place p; if (loading || !Here(&p)) { job.calm = 0; if (t > 240000) { Result(false, "The Commonwealth could not be loaded."); Drop(); To(Job::kStop); } return; }
+        if (!job.calm) job.calm = now; if (now - job.calm < 2000) return; mk.on = true; To(Job::kMake); job.from = job.moved = now; return; }
+    case Job::kMake:
+        if (mk.done != job.seen) { job.seen = mk.done; job.moved = now; } job.done = mk.done; if (mk.on && ferror(mk.f)) { Result(false, "The file could not be written. Is the disk full?"); Drop(); To(Job::kStop); return; }
+        if (mk.on && now - job.moved > 180000) { Result(false, "The game did not move on for three minutes."); Drop(); To(Job::kStop); return; } if (mk.on) return;
+        if (!mk.blades || mk.away * 4 > job.blocks) { Result(false, "Too much of the map could not be reached."); Drop(); } else { char s[200]; sprintf_s(s, mk.away ? "%.0f MB. %d of %d areas could not be reached; the grass there keeps the game's own distance." : "%.0f MB, the whole Commonwealth.", mk.bytes / 1048576.0, mk.away, job.blocks); Result(true, s); } To(Job::kStop); return;
+    case Job::kStop: if (!job.calm) { job.calm = now; console("tcai"); console("tgm"); } if (now - job.calm < 1500 || loading) return; Leave(); To(Job::kBack); return;   // the two switches go back the way they came
+    case Job::kBack: if (!menu && t < 120000) { job.calm = 0; return; } if (!job.calm) job.calm = now; if (now - job.calm < 1500) return;
+        if (char* const border = Exe() + 0x3795e10; mk.borderWas && HoldSettingOn(border, "bBorderRegionsEnabled:General") >= 0) mk.borderWas = false; if (job.active) { __try { active[8] = 0; } __except (EXCEPTION_EXECUTE_HANDLER) {} job.active = false; }
+        if (job.good) { CloseFile(); WIN32_FILE_ATTRIBUTE_DATA d = {}; GetFileAttributesExW(NewPath(), GetFileExInfoStandard, &d); const bool whole = ((UINT64)d.nFileSizeHigh << 32 | d.nFileSizeLow) == mk.bytes; if (!whole) { Result(false, "The file could not be written completely. Is the disk full?"); DeleteFileW(NewPath()); } else if (!MoveFileExW(NewPath(), FilePath(), MOVEFILE_REPLACE_EXISTING)) { Result(false, "The new file could not take the place of the old one."); DeleteFileW(NewPath()); } else GrassFileReady(); } To(Job::kDone); return;
+    default: return; }
+}
+static double JobWords(bool pad, char (&title)[64], char (&line)[128], char (&text)[400], char (&foot)[96])   // what the panel says; the share that is done, or -1: no bar
+{
+    const Job::Phase p = job.phase; if (p == Job::kDone) { strcpy_s(title, job.good ? "Grass file complete" : "The grass file was not built"); strcpy_s(line, ""); sprintf_s(text, job.good ? "%s Grass distance is now available in the options (F10), page Air and water, and is switched on." : "%s", job.what); strcpy_s(foot, pad ? "A: close" : "Enter: close"); return -1; }
+    strcpy_s(title, "Building the grass file"); strcpy_s(text, "The game travels across the map by itself and records the grass. Please leave it running. You can use other windows in the meantime. No saves are made."); strcpy_s(foot, p >= Job::kStop ? "" : job.asked ? (pad ? "Press B again to cancel" : "Press Esc again to cancel") : pad ? "B: cancel" : "Esc: cancel");
+    if (p == Job::kMenu) { strcpy_s(line, "Preparing: main menu"); return 0; } if (p == Job::kGo) { strcpy_s(line, "Preparing: loading the Commonwealth"); return 0; } if (p >= Job::kStop) { strcpy_s(line, "Finishing: returning to the main menu"); return job.good ? 1 : (double)job.done / (job.blocks ? job.blocks : 1); }
+    const int left = job.blocks - job.done; const double each = job.done > 4 ? (NowMs() - job.from) / job.done : 3300, minutes = left * each / 60000; if (minutes < 1) sprintf_s(line, "%d %%, less than a minute left", 100 * job.done / job.blocks); else sprintf_s(line, "%d %%, about %.0f minute%s left", 100 * job.done / job.blocks, minutes, minutes < 1.5 ? "" : "s"); return (double)job.done / job.blocks;
+}
 static void Tick()   // once a frame, on the game's main thread
 {
-    if (g.mode != 3 || !OnMainThread()) return; MakeTick(); if (mk.on) return;
-    static UINT64 at = 0; static int asked = 0; if (!at || g_presentIndex - at >= 30) { at = g_presentIndex; char e[16]; asked = f4opt::Env("F4RHI_GRASS_FAR", e, sizeof e) ? atoi(e) : 0; if (asked < 3) asked = 0; if (asked > 4) asked = 4; }
+    if (g.mode != 3 || !OnMainThread()) return; JobTick(); MakeTick(); if (mk.on || (job.phase > Job::kMenu && job.phase < Job::kDone)) return;
+    static UINT64 at = 0; static int asked = 0; if (!at || g_presentIndex - at >= 30) { at = g_presentIndex; char e[16]; asked = f4opt::Env("F4RHI_GRASS_FAR", e, sizeof e) ? atoi(e) : 0; if (asked < 3 || job.phase == Job::kMenu) asked = 0; if (asked > 4) asked = 4; }
     if (!asked && !dr.radius && dr.cells.empty()) return; if (asked && !dr.file) OpenFile(); if (dr.file < 2) return; if (dr.file == 3) return;
     Place p; const bool out = Here(&p); const double t0 = NowMs(); static double loadHold = 0;
     if (asked != dr.radius && out) { dr.radius = asked; dr.x = 1 << 20; Reach(); }

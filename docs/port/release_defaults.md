@@ -60,6 +60,7 @@ what a normal start gets.
 | `F4RHI_DXIL_RT` | 0 | 1 | `rhi\native`: the water shaders of the package |
 | `F4RHI_WATER`, `_GLINT`, `_GUIDES` | 0 / 1 / 1 | 1 / 0 / 0 | `docs\port\water.md` |
 | `F4RHI_TEX_THREADS` | 0 | 4 | `rhi\hitch\tex_ahead.inl` `Threads` |
+| `F4RHI_DOORSTEP` | 0 | 1 | `rhi\camera\doorstep.inl` `Tick` |
 | `F4RHI_SPRINTCAM` | 0 | 1 | `rhi\camera\bumps.inl` `Tick` |
 | `F4RHI_STUCKFIX`, `_WALKFIX`, `_RELOADFIX`, `_TPOSEFIX`, `_LANDFIX`, `_TWICEFIX` | 0 | 1 | `rhi\gamefix`, `Tick` of each file |
 

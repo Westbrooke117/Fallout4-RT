@@ -231,6 +231,18 @@ With the unchanged executable pull request 7 is missing, and nothing else.
 | Runs beside High FPS Physics Fix, a plugin of the script extender (issue 21). Of our 109 places it changes two before us, `PresentBarrier` and `LockpickMouse`. The first now has a group of its own, so that the renderer starts without it; when the plugin is found, the group `frametime` (17 places) is left out | `F4RHI_HOOKS_OFF` | `rhi/hooks/patches.cpp`, `sites.inc`, `sites.txt` |
 | The setup tells a shader archive of another game version (186 blocks instead of 185) from a damaged one, and no longer advises Steam's "Verify" | none | `devtools/shaders/extract.py` (code 4), `rhi/setup/setup.ps1` |
 
+**1.4.4** added:
+
+| Change | Switch | Where |
+|---|---|---|
+| A weapon's bare metal reflects as strongly as its own maps say, 60 % at most ([`materials.md`](materials.md), "Weapons") | `F4RHI_METAL_GUNS` | `rhi/materials/metalrules.h`, `rhi/lighting/metal.hlsli` |
+| A button that builds the grass file in the game, with a panel (3.8) | none | `rhi/grass/far_grass.inl`, `rhi/options/options_window.inl` |
+| `iPresentInterval=1` means every refresh of the display, not 60 pictures a second (issue 31): the game divides the refresh rate by 60 and rounds up (`CreateD3DAndSwapChain` 0x141d17460). 2 and more stay as the game has them | `F4RHI_SYNC` | `rhi/f4rhi.cpp`, `EveryRefresh` |
+| First-person camera on a door sill (3.13) | `F4RHI_DOORSTEP` | `rhi/camera/doorstep.inl` |
+| Ray Regeneration: our own filter gives the bounced light, AMD's its detail; metal is marked with "Metal surfaces" off too ([`fsr_rayregen.md`](fsr_rayregen.md)) | `F4RHI_RAYREGEN_SUNRAYS` | `rhi/rt/rt_denoise.hlsl`, `rhi/rt/rt_rayregen_game.inl`, `rhi/materials/metal.inl` |
+| A shader resource view of levels the texture does not have is refused, as Direct3D 11 does (pull request 22, warny) | none | `rhi/native/n11_device.h`; test `S13c` |
+| The setup's search for the game survives a library on a drive that is gone (issue 34) | none | `rhi/setup/setup.ps1` |
+
 ---
 
 ## 2. Architecture
@@ -1217,7 +1229,11 @@ frame by day at 3840 x 2160. Needs God rays. Details: `water.md`, "Ground fog".
 - **What:** the grass of the whole map is recorded once into `f4rhi_grass.bin`. In play the DLL adds the recorded blades of the
   surrounding cells to the game's own grass batches. No cell is requested or loaded, so no script, character or save is involved.
   Far reaches three cells from the player's, Farthest four; the game's own grass reaches two.
-- **Making the file:** `devtools/build_grass.ps1 -Folder <game folder>`, once; it serves every distance. Behind it,
+- **Making the file in the game** (since 31 December 2026): options window (F10), page "Air and water", row "Grass file", button "Build". It asks once more, goes to the main menu,
+  travels over the map by itself with a progress panel on the screen (percent, minutes left, Esc twice cancels) and comes back to the main menu; "Grass distance" then goes on if it was off. No key reaches the
+  game meanwhile and no save is made. The new file is written beside the old one and replaces it only when it is whole. Code: `Job` in `rhi/grass/far_grass.inl`, the row and the panel in
+  `rhi/options/options_window.inl`. State: built; row and panel tested without the game (`rhi/options/test`); one whole build in the game, started from the main menu (11 min, 4,550 cells, no save written); cancelling and a start from inside a save not tried in the game.
+- **Making the file from outside:** `devtools/build_grass.ps1 -Folder <game folder>`, once; it serves every distance. Behind it,
   `F4RHI_GRASS_BUILD=x0,y0,x1,y1[,World]` walks the map in blocks of 5 x 5 cells and appends
   each block's blades. The playable Commonwealth with a margin is `-36,-36,33,28` (182 blocks, about 2.5 s each); the map's border is
   switched off in memory for the run, since it would send the player back. **Never save the game in such a run.** The file is made from
@@ -1668,6 +1684,11 @@ of our own, which has been run in the game in one short session; the game's list
   the others: the world in first person (the game's `fDefault1stPersonFOV`), the hands and weapon (kept by the game in the save), and
   third person (`fDefaultWorldFOV`). Not moved, they show and leave alone the game's own numbers. Once moved, the value in `f4rhi.ini`
   wins over the game's ini files, which are not written.
+- **First-person camera on a door sill** (`F4RHI_DOORSTEP`, on; no menu row; `rhi/camera/doorstep.inl`): in a run the view leapt forward and fell back on the
+  sill of every sliding door. `FirstPersonState::Update` 0x141243220 lets the camera trail 22 units behind the body, and lets go of that
+  on whatever could move (`Actor::IsOnMovingObject(false)`, the one call at 0x14124347b), moving or not. The fade is taken once a frame, so it is harder at a high
+  frame rate. Now it asks for a thing that does move. Vault 111, 120 to 135 frames a second, running: view 219 to 569 units a second over a sill without it, 282 to 398
+  with it, 336 to 400 on open floor. Costs nothing.
 - **First-person camera at a sprint** (`F4RHI_SPRINTCAM`, on; no menu row; `rhi/camera/bumps.inl`): the known stutter of a fast sprint over
   uneven ground. `FirstPersonState::Update` 0x141243220 smooths the camera over bumps only up to 500 units a second
   (`fMaxMovementVelocityToDampen` 0x1438046cc, a plain number without an ini setting). A faster camera loses the smoothing; one that is
@@ -1864,7 +1885,7 @@ are missing from it.
 | `F4RHI_GEO_WORKERS`, `_GEO_SPLIT`, `_GEO_MINRUN`, `_GEO_CHUNK` | numbers | 0, 192, 128, 256 | — | — | Threads and batch sizes for recording packets (`_GEO_SPLIT` is also read by a test split in `f4rhi.cpp` with default 0) |
 | `F4RHI_ALLOCSPARES` | 2 to 256 | 48 | — | — | Command allocators of finished lists kept to use again |
 | `F4RHI_SUBMITTHREAD` | 0 / 1 | 0 | — | — | Lists handed to the queue on a thread of their own (slower; 3.1) |
-| `F4RHI_SYNC` | N | the game's interval | — | — | Forces the present sync interval |
+| `F4RHI_SYNC` | N | the game's interval; 1 where `iPresentInterval` is 1 | — | — | Forces the present sync interval |
 | `F4RHI_NOPRESENT` | 1 | 0 | — | — | Frames rendered, not presented (measurement) |
 | `F4RHI_SKIPINTRO` | 0 | on | — | — | Intro sequence skipped unless 0 |
 | `F4RHI_ALWAYSACTIVE` | 1 | 0 | — | — | Game keeps running without focus |
@@ -2104,6 +2125,7 @@ Defaults are given as full profile / lite profile where they differ.
 | `F4RHI_HITCH_WHOLE` | 1 | 0 | — | — | The main thread's samples are kept for whole frames, sorted into long, loading and ordinary ones: which functions the time goes to |
 | `F4RHI_PROFILE_RAW` | 1 | 0 | — | — | The main thread's samples go to `f4rhi_prof.bin` for `devtools\prof_raw.py` |
 | `F4RHI_TEX_THREADS` | 0 to 12 | 0 | 4 | — | Streamed textures unpacked on helper threads |
+| `F4RHI_DOORSTEP` | 0, 1 | 0 | 1 | live | The first-person view does not leap on the sill of a sliding door (3.13) |
 | `F4RHI_SPRINTCAM` | 0, 1 | 0 | 1 | live | The first-person camera is smoothed above 500 units a second too (3.13) |
 | `F4RHI_STUCKFIX` | 0, 1 | 0 | 1 | live | A walk to a terminal, a power armor frame or a chair that is held up is noticed above 60 frames a second too (3.13) |
 | `F4RHI_WALKFIX` | 0, 1 | 0 | 1 | live | A held walking direction is let go after a quarter of a second (3.13) |

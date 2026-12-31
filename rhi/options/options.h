@@ -103,6 +103,7 @@ inline const PlayValue* PlaySwitches(int* count)
         { "F4RHI_UMBRA_NOSHADOW", "1" }, { "F4RHI_UMBRA_JOBS", "6" },   // the game's visibility query: none for the shadow view, six tiles
         { "F4RHI_TEX_THREADS", "4" },          // streamed textures unpacked on four helper threads (rhi\hitch\tex_ahead.inl); needs the executable that asks for it
         { "F4RHI_SPRINTCAM", "1" },            // the first-person camera stays smooth above 500 units a second (rhi\camera\bumps.inl)
+        { "F4RHI_DOORSTEP", "1" },             // the first-person camera does not leap on the sill of a sliding door (rhi\camera\doorstep.inl)
         { "F4RHI_STUCKFIX", "1" }, { "F4RHI_TWICEFIX", "1" }, { "F4RHI_TPOSEFIX", "1" }, { "F4RHI_WALKFIX", "1" }, { "F4RHI_RELOADFIX", "1" }, { "F4RHI_LANDFIX", "1" },   // animation faults of the original game (rhi\gamefix)
     };
     *count = (int)(sizeof k / sizeof k[0]); return k;
@@ -172,7 +173,7 @@ struct Table
         F4OPT("F4RHI_CASTER_RANGE", "Caster range (units)", "Ray tracing", SLIDER, LIVE, 1000, 40000, 500, "", "", "10000", "How far away things outside the picture still cast shadows into it. 70 units are about a metre."),
         F4OPT("F4RHI_PLAYERSHADOW", "First-person body shadow", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The player's body casts a shadow in first person."),
         F4OPT("F4RHI_PIPBOYLIGHT_MODE", "Pip-Boy light", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Game's own|Shadows|Flashlight", "0", "The Pip-Boy light (and a helmet's lamp) casts ray-traced shadows, or shines ahead as a flashlight. Needs lamp shadows."),
-        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "DLSS frame generation: made-up pictures between the rendered ones. Smoother motion, more input delay. Needs an RTX 40 or newer card and nvngx_dlssg.dll; best with Reflex on."),
+        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "DLSS Frame Generation creates additional frames between the rendered ones for smoother motion. It adds some input latency. Requires a GeForce RTX 40 series card or newer. Use it together with Reflex."),
         F4OPT("F4RHI_REFLEX", "Reflex", "Latency", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|On + boost", "0", "Shortens the time between your hand and the picture."),
         F4OPT("F4RHI_REFLEXFPS", "Reflex frame cap (0 = none)", "Latency", SLIDER, RESTART, 0, 1000, 1, "", "", "", "Frames a second held by Reflex. Not set: just under the display's refresh rate."),
         F4OPT("F4RHI_FPSCAP", "Frame cap (0 = none)", "Latency", SLIDER, LIVE, 0, 1000, 1, "", "", "0", "The most frames a second the game may draw."),
@@ -183,7 +184,7 @@ struct Table
         F4OPT("F4RHI_WAVES", "Water waves", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Waves on outdoor water that run in from the sea, and algae that floats on them. Needs the shader package with the water shaders."),
         F4OPT("F4RHI_FOG_BRIGHT", "Fog brightness", "Water and fog", SLIDER, LIVE, 0.3, 1, 0.05, "", "", "1", "Brightness of the outdoor distance fog. 1 is the game's own."),
         F4OPT("F4RHI_FOG_FAR", "Fog amount", "Water and fog", SLIDER, LIVE, 0.04, 1, 0.04, "", "", "1", "How thick the outdoor distance fog is. 1 is the game's own."),
-        F4OPT("F4RHI_GRASS_FAR", "Grass distance", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|3|4", "Game's own|Far|Farthest", "0", "Grass beyond the cells the game has loaded. Needs f4rhi_grass.bin beside the game; loads nothing else there."),
+        F4OPT("F4RHI_GRASS_FAR", "Grass distance", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|3|4", "Game's own|Far|Farthest", "0", "Shows grass beyond the area the game has loaded, across the Commonwealth. Requires the grass file, which is built with the row \"Grass file\" in the options window (F10)."),
         F4OPT("F4RHI_FOG_STYLE", "Fog and sunbeams", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|1", "Soft beams|Clear air", "0", "Soft beams: sunbeams in a thin ground fog, as the rows Ground fog, Fog amount and Sunbeam colour set them. Clear air: the look of version 1.0, no ground fog; those three rows then rest."),
         F4OPT("F4RHI_AIR", "Ground fog", "Water and fog", SLIDER, LIVE, 0, 3, 0.25, "", "", "0", "Fog that lies near the ground, drifts, and is lit by the sun only where the sun reaches it. 0 is off; 1 is about the street haze of the original game. Below 1 the sunbeams in it stay as strong. Needs God rays."),
         F4OPT("F4RHI_AIR_WARM", "Sunbeam colour", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|0.5|1", "White|Half amber|Amber", "0", "Colour of the sunbeams in the ground fog when you look toward the sun. Amber is close to the original game's; just as bright. Needs Ground fog."),

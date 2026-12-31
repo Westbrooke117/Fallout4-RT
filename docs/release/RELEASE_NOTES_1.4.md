@@ -1,6 +1,6 @@
 # f4rhi 1.4: release notes
 
-30 December 2026. For what the project is and how to build it, see [`README.md`](../../README.md). The notes of the versions before:
+30 December 2026; 1.4.4: 31 December 2026. For what the project is and how to build it, see [`README.md`](../../README.md). The notes of the versions before:
 [1.3](RELEASE_NOTES_1.3.md), [1.2](RELEASE_NOTES_1.2.md), [1.0](RELEASE_NOTES_1.0.md). [`CHANGES.md`](../port/CHANGES.md) describes every
 change in detail (section 1.6: what 1.4 added).
 
@@ -9,6 +9,53 @@ only, like the versions before: no game file, no executable, no third-party SDK 
 
 In short: 1.4 is the first version made for AMD cards as well. It adds AMD's Ray Regeneration, repairs the crash with sun shafts, repairs seven
 animation bugs of the original game, and takes in four of StarMrGamer's pull requests. Everything 1.3 brought is in it; the list is [below](#what-13-brought).
+
+## New in 1.4.4
+
+### Metal weapons are no longer too white
+
+- With "Metal surfaces" on, every bare metal pixel reflected 60 % of the light. That is right for bare steel, but a blackened pistol came out like aluminium.
+- Now a weapon reflects as strongly as its own textures say. Worked out over 422 weapon parts, against the original game's lighting: the middle one was 1.8 times as bright, now it is
+  1.02 times. The 10mm pistol: 2.2 times before, 1.08 now.
+- Metal that is no weapon is unchanged. With "Metal surfaces" off nothing changes. It costs no frame time.
+
+### No longer held to 60 frames a second
+
+- With its standard setting (`iPresentInterval=1`) the original game aims at 60 pictures a second: on a 120 Hz display it shows a new one at every second refresh, on a 144 Hz one at every
+  third, so 60 and 48 at most. Our "Frame rate cap" could not raise that. Now that setting means every refresh of the display
+  ([issue 31](https://github.com/theSchizz92/Fallout4-RT/issues/31)). The game's speed stays right.
+- To stay at 60, set "Frame rate cap" to 60 (F10, page "Performance").
+- **This is a high-confidence fix.** The cause was identified in the game's code and confirmed in a running game: on a 164 Hz display the game requested only every third refresh, and with the fix it
+  receives every one. Our test system forces vertical sync in the graphics driver, which hides the limit, so confirmation from an affected system is still welcome. If your game remains at 60, please
+  report it in issue 31 and attach `f4rhi.log`.
+
+### A button for the grass file
+
+- "Grass distance" shows grass beyond the area the game has loaded. It needs a file made from your own game, and until now that took a script.
+- Now: options window (F10), page "Air and water", row "Grass file", button "Build". The game goes to the main menu, travels over the map by itself and comes back to the main menu.
+  A panel shows how far it is. Esc twice cancels.
+- It takes about 10 minutes and about 220 MB. No save is made, and an older grass file stays until the new one is complete.
+- It covers the Commonwealth, not Far Harbor or Nuka-World. Build it again after installing a mod that changes the grass or the landscape.
+- Tried in the game: a whole build, started from the main menu. Not tried: cancelling, starting from inside a save, a controller.
+
+### No jerk on door sills
+
+- When you ran through a sliding door in first person, the view leapt forward and fell back. The original game does this too, and more at high frame rates. Repaired.
+- At a few raised sills a short slow-down of the walk remains.
+
+### AMD's Ray Regeneration (Radeon RX 9000)
+
+- **The bright dots are gone, and the bounced light is steadier.** Our own filter now gives the bounced light, and AMD's adds its fine detail. A player with an RX 9070 XT measured it on the
+  test version: 0 flickering pixels at the spot where it had been up to 73, also with "Metal surfaces" off.
+- The rays for the sun are cheaper with it. We could measure that on an RTX 5090 only.
+- It is still off at first, and lamp light may still pulse with "All". Nothing changes on other cards.
+
+### Repairs
+
+- **"Device lost" while textures load.** The game now and then asks for a texture without any of its levels. Direct3D 11 refuses that; we passed it on, and Direct3D 12 then shut
+  the card's device down. Found and repaired by warny ([pull request 22](https://github.com/theSchizz92/Fallout4-RT/pull/22)).
+- **The setup closed without a word** if Steam still listed a library on a drive that no longer exists. Thanks to corestudiosgames for finding the cause
+  ([issue 34](https://github.com/theSchizz92/Fallout4-RT/issues/34)).
 
 ## New in 1.4.3
 
@@ -202,7 +249,7 @@ If you build it yourself: as the README says under "Build" and "Install what you
 
 1. Build `f4rhi.dll` again and copy it over the old one. The shader package, the grass file and your `f4rhi.ini` stay.
 2. Build `Fallout4.exe` again too if you want the "Less waiting on the processor" part. Everything else works with the executable you have.
-3. The first line of `f4rhi.log` then says 1.4.3.
+3. The first line of `f4rhi.log` then says 1.4.4.
 4. For a first run without stutter make the list of shader combinations once: `python -I devtools\pso_scan.py auto "<game>\Data" "<game>\f4rhi_pso_plan.bin"`.
 
 ### Coming from 1.2
@@ -316,7 +363,7 @@ on an RTX 5090, where a whole frame takes 7 to 8 ms.
 | - Sunbeam colour | Half amber | White / Half amber / Amber; the original's beams are amber toward the sun |
 | Fog amount, Fog brightness | 0.04, 0.6 | the outdoor distance fog; 1 is the game's own |
 | Water waves | On | waves that run in from the sea; needs the optional shader package |
-| Grass distance | Game's own | Game's own / Far / Farthest; needs `f4rhi_grass.bin`, made once with `devtools\build_grass.ps1` |
+| Grass distance | Game's own | Game's own / Far / Farthest; needs the grass file: row "Grass file", button "Build" |
 
 ### Performance
 
@@ -357,6 +404,7 @@ variable only.
 
 | Version | | What changed |
 |---|---|---|
+| 1.4.4 | 31 December 2026 | metal weapons are no longer too white; no longer held to 60 frames a second; a button builds the grass file; no jerk on door sills; Ray Regeneration without dots; a "device lost" repaired; the setup opens although Steam lists a missing drive |
 | 1.4.3 | 30 December 2026 | works with the script extender (F4SE) and High FPS Physics Fix; the setup says when the shader file is from another version of the game |
 | 1.4.2 | 30 December 2026 | the setup works from every drive |
 | 1.4.1 | 30 December 2026 | a download with a setup, for the unchanged `Fallout4.exe`; all shader combinations prepared at the first start, so no stutter in new places; the log is written in the background |

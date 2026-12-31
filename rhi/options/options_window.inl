@@ -53,7 +53,7 @@ static const Place kPlaces[] = {
     { "F4RHI_DLSS_RR_HUE",        4, "Upscaling", "F4RHI_DLSS&F4RHI_UPSCALER=dlss&F4RHI_DLSS_RR", "Free." },
     { "F4RHI_RAYREGEN",           4, "Upscaling", "", "By AMD's figures for an RX 9070 XT, at 2560 x 1440 rendered: about 2 ms a frame without the lamps, about 8 ms with them." },
     { "F4RHI_DLSS_HDR",           4, "Upscaling", "F4RHI_DLSS", "0.1 to 0.4 ms a frame." },
-    { "F4RHI_FG",                 4, "Frame rate", "", "About 10 ms more delay. Worth it below some 80 frames a second; above that the display's own limit takes the gain away." },
+    { "F4RHI_FG",                 4, "Frame rate", "", "About 10 ms of additional input latency. Recommended when the game renders fewer than about 80 frames per second; above that, the refresh rate of the display limits the benefit." },
     { "F4RHI_FPSCAP",             4, "Frame rate", "", "Free." },
     { "F4RHI_REFLEX",             4, "Frame rate", "", "Free. The mouse feels more direct." },
     { "F4RHI_COUNTER",            4, "Frame rate", "", "Too little to measure." },
@@ -69,14 +69,14 @@ static const Place kPlaces[] = {
     { "F4RHI_FLARESCALE",         5, "Repairs while DLSS is on", "F4RHI_DLSS", "Free. Without it the glare shows through walls." },
     { "F4RHI_LOADSCALE",          5, "Repairs while DLSS is on", "F4RHI_DLSS", "Free." },
 };
-struct Line { int option; const char* head; const char* needs; const char* cost; int depth; };
+struct Line { int option; /* -1: the button "Grass file" (grass/far_grass.inl, Job) */ const char* head; const char* needs; const char* cost; int depth; };
 static std::vector<Line> lines[kTabCount];
 static const char* Under(const char* name) { int n = 0; const f4opt::MenuPlace* k = f4opt::MenuOrder(&n); for (int i = 0; i < n; ++i) if (!strcmp(k[i].name, name)) return k[i].under; return ""; }
 static void Arrange()   // once: every option that menus offer on the Display side stands on exactly one page; one the list above forgets comes at the end of the last
 {
     if (!lines[0].empty()) return; bool done[f4opt::Table::MAX] = {}; const f4opt::Table& t = f4opt::T(); std::vector<int> all; for (int r = 0; r < f4opt::Table::MAX; ++r) { const int i = IngameOption(r); if (i < 0) break; all.push_back(i); }
     for (const Place& p : kPlaces) { const int i = f4opt::IndexOf(p.name); bool offered = false; for (int a : all) offered = offered || a == i; if (i < 0 || !offered || done[i]) continue; done[i] = true;
-        int depth = 0; for (const char* u = Under(p.name); u[0] && depth < 3; u = Under(u)) for (const Place& q : kPlaces) if (q.tab == p.tab && !strcmp(q.head, p.head) && !strcmp(q.name, u)) { ++depth; break; } lines[p.tab].push_back({ i, p.head, p.needs, p.cost, depth }); }
+        int depth = 0; for (const char* u = Under(p.name); u[0] && depth < 3; u = Under(u)) for (const Place& q : kPlaces) if (q.tab == p.tab && !strcmp(q.head, p.head) && !strcmp(q.name, u)) { ++depth; break; } lines[p.tab].push_back({ i, p.head, p.needs, p.cost, depth }); if (!strcmp(p.name, "F4RHI_GRASS_FAR")) lines[p.tab].push_back({ -1, p.head, "", "", 0 }); }
     for (int i : all) if (!done[i]) { Log("options window: %s has no page: shown at the end of the last", t.o[i].name); lines[kTabCount - 1].push_back({ i, "Other", "", "Not measured.", 0 }); }
 }
 
@@ -198,7 +198,7 @@ static int WhereWeAre()
     __try { if (classic::MenuNamed(kLoadingName)) return kNowhere; if (classic::MenuNamed(kMainName)) return kMainMenu; char* const p = static_cast<char*>(Global(classic::kPlayer)); const bool world = p && At<void*>(p, 0xb8); if (classic::MenuNamed(kPauseName)) return world ? kPauseMenu : kNowhere; return world && !classic::MenuOpen() ? kPlay : kNowhere; } __except (EXCEPTION_EXECUTE_HANDLER) { return kNowhere; }
 }
 struct Hit { RECT r; int kind, at, choice; }; static std::vector<Hit> hits;   // what the mouse can point at. kind 0 a page, 1 a row, 2 one of its choices, 3 its slider, 4 reset, 5 close
-static int tab = 0, row = 0; static bool dirty = true, world = false, frozen = false, byPad = false, arrow = false; static int resetAsked = -1; static float mx = 0, my = 0;
+static int tab = 0, row = 0; static bool grassAsked = false, dirty = true, world = false, frozen = false, byPad = false, arrow = false; static int resetAsked = -1; static float mx = 0, my = 0;
 static void Get(const char* name, char* v, size_t n) { if (!f4opt::Get(f4opt::IndexOf(name), v, n)) v[0] = 0; }
 static bool drag = false; static Hit dragged;   // a slider held by the mouse
 static bool Open(bool row_)
@@ -219,7 +219,7 @@ static void Shut(int device, int code)
 static void FrameStart()
 {
     if (state != 1 || !handOut) return; if (rowsOld) { rowsOld = false; RefreshRows(); } if (!open && !frozen) return;
-    __try { char* const m = static_cast<char*>(Global(kMain)); if (!m) return; bool& stopped = At<bool>(m, 0x2a); if (open && world && !stopped) { stopped = true; frozen = true; } else if (!open && frozen) { stopped = false; frozen = false; } } __except (EXCEPTION_EXECUTE_HANDLER) { frozen = false; }
+    __try { char* const m = static_cast<char*>(Global(kMain)); if (!m) return; bool& stopped = At<bool>(m, 0x2a); const bool still = open && world && !fargrass::Busy(); if (still && !stopped) { stopped = true; frozen = true; } else if (!still && frozen) { stopped = false; frozen = false; } } __except (EXCEPTION_EXECUTE_HANDLER) { frozen = false; }
 }
 
 // ---- the picture ----
@@ -251,14 +251,29 @@ static void Control(const Line& l, int at, const RECT& r, bool live)   // the ri
     for (int i = 0; i < n; ++i) wide += w[i] = Wide(fText, name[i]); if (wide + n * pad > S(800)) pad = (S(800) - wide) / n; const int now = sh.movieType == 2 ? (v[0] && strcmp(v, "0") ? 1 : 0) : Choice(sh, in.type == f4opt::SLIDER, v); int x = right - wide - n * pad - (n - 1) * S(4);
     for (int i = 0; i < n; ++i) { const RECT b = { x, r.top + S(8), x + w[i] + pad, r.bottom - S(8) }; Fill(b, i != now ? cSeg : live ? cGreen : cOff); Put(fText, i != now ? (live ? cText : cOff) : cDark, b, name[i], DT_CENTER); hits.push_back({ b, 2, at, i }); x = b.right + S(4); }
 }
+static void GrassRow(int at, const RECT& r)   // the button's row: what is there, and the button
+{
+    FILETIME when; const UINT64 size = fargrass::FileSize(&when); char t[96] = "Not built"; if (size) { FILETIME here; SYSTEMTIME d; FileTimeToLocalFileTime(&when, &here); FileTimeToSystemTime(&here, &d); sprintf_s(t, "Built %04d-%02d-%02d", d.wYear, d.wMonth, d.wDay); }
+    const char* const name = grassAsked ? "Press again to start" : size ? "Rebuild" : "Build"; const int w = Wide(fText, name) + S(48), right = W - S(40); const RECT b = { right - w, r.top + S(8), right, r.bottom - S(8) };
+    Put(fText, cDim, { S(48) + Wide(at == row ? fBold : fRow, "Grass file") + S(18), r.top + S(3), W, r.bottom }, t); Fill(b, grassAsked ? cAmber : cGreen); Put(fText, cDark, b, name, DT_CENTER); hits.push_back({ b, 6, at, 0 });
+}
+enum { kJobH = 470 };
+static void DrawJob()   // the panel while the grass file is built, and its result, at the top of the bitmap
+{
+    char title[64], line[128], text[400], foot[96]; const double part = fargrass::JobWords(byPad, title, line, text, foot); const int h = S(kJobH); const RECT all = { 0, 0, W, h }; hits.clear(); Fill({ 0, 0, W, H }, cBack); Frame_(all, cEdge, S(3) > 1 ? S(3) : 1);
+    Put(fTitle, cText, Box(S(56), S(30), W - S(112), S(70)), title); int y = S(124);
+    if (part >= 0) { Put(fBold, cGreen, Box(S(56), y, W - S(112), S(50)), line); const RECT bar = Box(S(56), y + S(64), W - S(112), S(26)); Fill(bar, cSeg); Fill({ bar.left, bar.top, bar.left + (int)((bar.right - bar.left) * (part > 1 ? 1 : part)), bar.bottom }, cGreen); y += S(120); }
+    Put(fText, cText, Box(S(56), y, W - S(112), S(150)), text, DT_WORDBREAK); Put(fText, fargrass::job.asked ? cAmber : cDim, Box(S(56), h - S(70), W - S(112), S(44)), foot, DT_RIGHT); GdiFlush();
+}
 static void Draw()
 {
-    hits.clear(); const std::vector<Line>& page = lines[tab]; const int n = (int)page.size(); const RECT all = { 0, 0, W, H }; Fill(all, cBack); Frame_(all, cEdge, S(3) > 1 ? S(3) : 1);
+    if (fargrass::Busy()) { DrawJob(); return; } hits.clear(); const std::vector<Line>& page = lines[tab]; const int n = (int)page.size(); const RECT all = { 0, 0, W, H }; Fill(all, cBack); Frame_(all, cEdge, S(3) > 1 ? S(3) : 1);
     Put(fTitle, cText, Box(S(48), S(22), S(1000), S(70)), "Ray tracing options"); Put(fHead, cDim, Box(S(48) + Wide(fTitle, "Ray tracing options") + S(28), S(34), S(500), S(56)), F4RHI_VERSION); Put(fText, cDim, Box(W - S(748), S(22), S(700), S(70)), world ? "The world stands still" : "", DT_RIGHT);
     int x = S(48); for (int i = 0; i < kTabCount; ++i) { const int w = Wide(fTab, kTabs[i]) + S(44); const RECT b = Box(x, S(106), w, S(64)); Fill(b, i == tab ? cGreen : cSeg); Put(fTab, i == tab ? cDark : cText, b, kTabs[i], DT_CENTER); hits.push_back({ b, 0, i, 0 }); x += w + S(6); } Fill(Box(S(48), S(170), W - S(96), S(3)), cGreen);
     int heads = 0; for (int i = 0; i < n; ++i) heads += !i || strcmp(page[i].head, page[i - 1].head); const int room = S(884); int rh = S(64), hh = S(58); if (n * rh + heads * hh > room) { rh = room * 64 / (n * 64 + heads * 58); hh = rh * 58 / 64; } int y = S(186);
     for (int i = 0; i < n; ++i) {
         const Line& l = page[i]; if (!i || strcmp(l.head, page[i - 1].head)) { Put(fHead, cGreen, Box(S(48), y + S(8), S(1200), hh - S(8)), l.head); y += hh; }
+        if (l.option < 0) { const RECT r = { S(24), y, W - S(24), y + rh }; if (i == row) { Fill(r, cSel); Fill({ r.left, r.top, r.left + S(6), r.bottom }, cGreen); } hits.push_back({ r, 1, i, 0 }); Put(i == row ? fBold : fRow, cText, { S(48), r.top, W, r.bottom }, "Grass file"); GrassRow(i, r); y += rh; continue; }
         F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); const bool live = Holds(l.needs, nullptr, 0), waits = Waits(l.option); const RECT r = { S(24), y, W - S(24), y + rh }; const char* label = IngameShapeOf(l.option, in).label;
         if (i == row) { Fill(r, cSel); Fill({ r.left, r.top, r.left + S(6), r.bottom }, cGreen); } hits.push_back({ r, 1, i, 0 });
         const int lx = S(48 + 40 * l.depth); Put(i == row ? fBold : fRow, live ? cText : cOff, { lx, r.top, W, r.bottom }, label);
@@ -266,13 +281,17 @@ static void Draw()
     }
     // what the chosen row does
     const RECT box = Box(S(24), S(1086), W - S(48), S(436)); Fill(box, cBox); const int bx = S(48), bw = W - S(96);
-    if (row < n) {
+    if (row < n && page[row].option < 0) {
+        Put(fBold, cText, Box(bx, box.top + S(14), bw, S(48)), "Grass file");
+        Put(fText, cText, Box(bx, box.top + S(68), bw, S(240)), "Records the grass of the whole Commonwealth for \"Grass distance\". The game goes to the main menu, travels across the map by itself and returns to the main menu. This takes about 10 minutes and about 220 MB of disk space. No saves are made. Build it again after installing a mod that changes the grass or the landscape.", DT_WORDBREAK);
+        Put(fText, world ? cAmber : cDim, Box(bx, box.top + S(324), bw, S(40)), world ? "Save your game first. Progress since your last save will be lost." : "It can be cancelled at any time. A cancelled build starts again from the beginning.");
+    } else if (row < n) {
         const Line& l = page[row]; F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); char t[256], d[48], miss[160] = ""; NameOf(l.option, in.builtin, d, sizeof d); Put(fBold, cText, Box(bx, box.top + S(14), bw, S(48)), IngameShapeOf(l.option, in).label); sprintf_s(t, "Default: %s", in.builtin[0] ? d : "the game's own"); Put(fText, cDim, Box(bx, box.top + S(14), bw, S(48)), t, DT_RIGHT);
         Put(fText, cText, Box(bx, box.top + S(68), bw, S(160)), in.description, DT_WORDBREAK); sprintf_s(t, "Cost: %s", l.cost); Put(fText, cDim, Box(bx, box.top + S(236), bw, S(80)), t, DT_WORDBREAK);
-        char metal[8]; Get("F4RHI_METAL", metal, sizeof metal); char value[f4opt::VALUE]; Value(l.option, value, sizeof value); if (!strcmp(in.name, "F4RHI_RTREFLECT") && !_stricmp(value, "metal") && strcmp(metal, "1")) strcpy_s(miss, "The choice Metal needs \"Metal surfaces\", which is off."); if (!strcmp(in.name, "F4RHI_DLSS_RR")) strcpy_s(miss, cards::whyRr); if (!strcmp(in.name, "F4RHI_RAYREGEN")) { strcpy_s(miss, cards::whyRg); if (!miss[0] && strcmp(value, "0")) if (const char* why = RayRegenWhyNot()) strcpy_s(miss, why); }
+        char metal[8]; Get("F4RHI_METAL", metal, sizeof metal); char value[f4opt::VALUE]; Value(l.option, value, sizeof value); if (!strcmp(in.name, "F4RHI_RTREFLECT") && !_stricmp(value, "metal") && strcmp(metal, "1")) strcpy_s(miss, "The choice Metal needs \"Metal surfaces\", which is off."); if (!strcmp(in.name, "F4RHI_GRASS_FAR") && !fargrass::FileSize()) strcpy_s(miss, "Requires the grass file. Build it with the row \"Grass file\"."); if (!strcmp(in.name, "F4RHI_DLSS_RR")) strcpy_s(miss, cards::whyRr); if (!strcmp(in.name, "F4RHI_RAYREGEN")) { strcpy_s(miss, cards::whyRg); if (!miss[0] && strcmp(value, "0")) if (const char* why = RayRegenWhyNot()) strcpy_s(miss, why); }
         const bool live = Holds(l.needs, miss[0] ? nullptr : miss, sizeof miss); const char* note = !live || miss[0] ? miss : Waits(l.option) ? "Changed. It takes effect when the game is started again." : in.envSet ? "The start file of the game sets this too, and wins at the next start." : in.cls == f4opt::RESTART ? "Takes effect when the game is started again." : "Takes effect at once."; Put(fText, live && !miss[0] && !Waits(l.option) ? cDim : cAmber, Box(bx, box.top + S(324), bw, S(40)), note);
     } else Put(fText, cText, Box(bx, box.top + S(20), bw, S(200)), row == n ? (tab == kTabCount - 1 ? "Puts every row of this page back to its default, except the fields of view." : "Puts every row of this page back to its default.") : world ? "Back to the game. Everything is saved." : "Back to the menu. Everything is saved.", DT_WORDBREAK);
-    if (row < n) Put(fHead, cDim, Box(bx, box.bottom - S(54), bw, S(40)), "Measured at 3840 x 2160 on an RTX 5090, where a frame takes 7 to 8 ms, unless it says otherwise.");
+    if (row < n && page[row].option >= 0) Put(fHead, cDim, Box(bx, box.bottom - S(54), bw, S(40)), "Measured at 3840 x 2160 on an RTX 5090, where a frame takes 7 to 8 ms, unless it says otherwise.");
     // the bottom line
     char t[96]; const int w = Waiting(); if (w) sprintf_s(t, w == 1 ? "1 change waits for a restart" : "%d changes wait for a restart", w); else strcpy_s(t, "Changes are saved as you make them"); Put(fRow, w ? cAmber : cDim, Box(S(48), S(1540), S(800), S(64)), t);
     const char* const reset = resetAsked == tab ? "Once more to reset" : "Reset this page"; const int cw = Wide(fBold, "Close") + S(64), rw = Wide(fBold, "Once more to reset") + S(64); const RECT c = Box(W - S(40) - cw, S(1540), cw, S(64)), rs = Box(c.left - S(16) - rw, S(1540), rw, S(64));
@@ -282,9 +301,10 @@ static void Draw()
 
 // ---- doing it ----
 static void Change(const Line& l, double to) { if (!Holds(l.needs, nullptr, 0)) return; F4RHI_OptionsMenuChange(kIngameIdBase + (unsigned)l.option, to); dirty = true; }
+static void GrassButton() { dirty = true; if (!grassAsked) { grassAsked = true; return; } grassAsked = false; Log("options window: the grass file is to be built, asked for from %s", world ? "play" : "the main menu"); arrow = drag = false; fargrass::JobStart(); world = false; }   // (it ends at the main menu)
 static void Step(int way, bool round)   // the chosen row's value one step on; round: from the last choice to the first
 {
-    const Line& l = lines[tab][row]; F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); const IngameShape sh = IngameShapeOf(l.option, in); char v[f4opt::VALUE]; Value(l.option, v, sizeof v);
+    const Line& l = lines[tab][row]; if (l.option < 0) { if (round) GrassButton(); return; } F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); const IngameShape sh = IngameShapeOf(l.option, in); char v[f4opt::VALUE]; Value(l.option, v, sizeof v);
     if (sh.movieType == 2) { const bool on = v[0] && strcmp(v, "0"); if (round || on != (way > 0)) Change(l, on ? 0 : 1); return; }
     if (sh.movieType == 1) { int n = 0; size_t len; while (n < 8 && IngamePart(sh.values, n, &len)) ++n; const int now = Choice(sh, in.type == f4opt::SLIDER, v); int to = now < 0 ? 0 : now + way; if (round && to >= n) to = 0; if (to >= 0 && to < n && to != now) Change(l, to); return; }
     if (round) return; const double x = ((v[0] ? atof(v) : sh.lo) + way * sh.step - sh.lo) / (sh.hi - sh.lo); Change(l, x < 0 ? 0 : x > 1 ? 1 : x);
@@ -292,10 +312,10 @@ static void Step(int way, bool round)   // the chosen row's value one step on; r
 static void Reset()
 {
     if (resetAsked != tab) { resetAsked = tab; dirty = true; return; } resetAsked = -1; dirty = true; int n = 0;
-    for (const Line& l : lines[tab]) { F4RhiOptionInfo in = {}; in.size = sizeof in; char v[f4opt::VALUE]; if (!f4opt::Info(l.option, &in) || !in.builtin[0] || !f4opt::Get(l.option, v, sizeof v) || !_stricmp(v, in.builtin) || (in.type == f4opt::SLIDER && atof(v) == atof(in.builtin))) continue; f4opt::Apply() = OptionApply; if (f4opt::Set(l.option, in.builtin, false)) ++n; }
+    for (const Line& l : lines[tab]) { if (l.option < 0) continue; F4RhiOptionInfo in = {}; in.size = sizeof in; char v[f4opt::VALUE]; if (!f4opt::Info(l.option, &in) || !in.builtin[0] || !f4opt::Get(l.option, v, sizeof v) || !_stricmp(v, in.builtin) || (in.type == f4opt::SLIDER && atof(v) == atof(in.builtin))) continue; f4opt::Apply() = OptionApply; if (f4opt::Set(l.option, in.builtin, false)) ++n; }
     if (n) g_optionsSaveAt.store(GetTickCount64() + 1000, std::memory_order_relaxed); Log("options window: page \"%s\" reset: %d options changed", kTabs[tab], n);
 }
-static void Page(int to) { tab = (to + kTabCount) % kTabCount; row = 0; resetAsked = -1; dirty = true; drag = false; hits.clear(); }   // (what was under the mouse is not there any more)
+static void Page(int to) { grassAsked = false; tab = (to + kTabCount) % kTabCount; row = 0; resetAsked = -1; dirty = true; drag = false; hits.clear(); }   // (what was under the mouse is not there any more)
 enum { aNone, aUp, aDown, aLeft, aRight, aPress, aBack, aPrev, aNext, aReset };
 static int Meaning(int device, int code)
 {
@@ -305,7 +325,7 @@ static int Meaning(int device, int code)
 }
 static void Do(int a, int device, int code)
 {
-    const int n = (int)lines[tab].size(); if (a != aReset && !(a == aPress && row == n) && resetAsked >= 0) { resetAsked = -1; dirty = true; }
+    const int n = (int)lines[tab].size(); if (a != aReset && !(a == aPress && row == n) && resetAsked >= 0) { resetAsked = -1; dirty = true; } if (grassAsked && a != aPress) { grassAsked = false; dirty = true; }
     switch (a) {
     case aUp: if (row > 0) row = row > n ? n - 1 : row - 1; dirty = true; break;
     case aDown: if (row < n) ++row; dirty = true; break;
@@ -321,13 +341,16 @@ static void Slide(const Hit& h) { const double x = (double)(mx - h.r.left) / (h.
 static void Act(const std::vector<In>& list, double now)
 {
     static int repDevice = -1, repCode = 0, stick = 0; static double repAt = 0; if (!open) return;
+    if (fargrass::Busy()) {   // nothing but "cancel" and, at the end, "close"
+        for (const In& i : list) { if (i.kind) continue; const int a = i.device == 1 ? (i.code == 0 && fargrass::job.phase == fargrass::Job::kDone ? aPress : aNone) : Meaning(i.device, i.code); if (i.device == 0 || i.device == 2) byPad = i.device == 2; if (a != aBack && a != aPress) continue; fargrass::JobKey(a == aBack); dirty = true; if (!fargrass::Busy()) { Shut(i.device, i.code); return; } } return;
+    }
     for (const In& i : list) {
         if (!open) return; if (i.kind <= 2 && i.device == 2 && !byPad) { byPad = true; dirty = true; } if ((i.kind == 0 && i.device == 0) || i.kind == 3) if (byPad) { byPad = false; dirty = true; }
         if (i.kind == 3) { if (!arrow && !mx && !my) { mx = W * 0.5f; my = H * 0.4f; } arrow = true; mx += i.x; my += i.y; mx = mx < 0 ? 0 : mx > W - 2 ? (float)(W - 2) : mx; my = my < 0 ? 0 : my > H - 2 ? (float)(H - 2) : my; if (drag) { Slide(dragged); continue; } if (const Hit* h = Under((int)mx, (int)my)) if (h->kind && h->at != row) { row = h->at; dirty = true; } continue; }
         if (i.kind == 4) { const Hit* h = Under((int)mx, (int)my); if (arrow && h && h->kind == 3) Step(i.x > 0 ? 1 : -1, false); continue; }
         if (i.kind == 5) { const int a = i.code == 1 ? aUp : i.code == 2 ? aRight : i.code == 3 ? aDown : i.code == 4 ? aLeft : aNone; if (i.code != stick) { stick = i.code; repAt = now + 400; if (a) { if (!byPad) byPad = dirty = true; arrow = false; Do(a, 2, 0); } } else if (a && now >= repAt) { repAt = now + 80; Do(a, 2, 0); } continue; }
         if (i.device == 1) {
-            if (i.code == 0 && i.kind == 2) drag = false; if (i.code != 0 || i.kind != 0) continue; const Hit* h = Under((int)mx, (int)my); if (!arrow || !h) continue; const Hit at = *h; if (at.kind != 4 && resetAsked >= 0) { resetAsked = -1; dirty = true; }
+            if (i.code == 0 && i.kind == 2) drag = false; if (i.code != 0 || i.kind != 0) continue; const Hit* h = Under((int)mx, (int)my); if (!arrow || !h) continue; const Hit at = *h; if (at.kind != 4 && resetAsked >= 0) { resetAsked = -1; dirty = true; } if (at.kind != 6 && grassAsked) { grassAsked = false; dirty = true; } if (at.kind == 6) { row = at.at; GrassButton(); if (fargrass::Busy()) return; continue; }
             if (at.kind == 0) { if (at.at != tab) Page(at.at); } else if (at.kind == 2) Change(lines[tab][at.at], at.choice); else if (at.kind == 3) { drag = true; dragged = at; Slide(at); } else if (at.kind == 4) Reset(); else if (at.kind == 5) Shut(1, 0); continue; }
         const int a = Meaning(i.device, i.code); if (!a) continue;
         if (i.kind == 0) { repDevice = i.device; repCode = i.code; repAt = now + 400; arrow = false; Do(a, i.device, i.code); } else if (i.kind == 1 && a <= aRight && repDevice == i.device && repCode == i.code && now >= repAt) { repAt = now + 80; Do(a, i.device, i.code); }
@@ -349,7 +372,7 @@ static bool InArrow(int x, int y, bool* edge)   // the mouse arrow, drawn by rul
 }
 static void Give(const game::RendererData* rd)
 {
-    ComPtr<ID3D11Texture2D> bb; if (!rd || !rd->renderWindow[0].swapChain || FAILED(rd->renderWindow[0].swapChain->GetBuffer(0, IID_PPV_ARGS(&bb)))) return; D3D11_TEXTURE2D_DESC d; bb->GetDesc(&d); if (!Fit((int)d.Width, (int)d.Height)) return; if (X + W > (int)d.Width || Y + H > (int)d.Height) return;
+    ComPtr<ID3D11Texture2D> bb; if (!rd || !rd->renderWindow[0].swapChain || FAILED(rd->renderWindow[0].swapChain->GetBuffer(0, IID_PPV_ARGS(&bb)))) return; D3D11_TEXTURE2D_DESC d; bb->GetDesc(&d); if (!Fit((int)d.Width, (int)d.Height)) return; const bool job = fargrass::Busy(); const int ph = job ? S(kJobH) : H, ox = job ? ((int)d.Width - W) / 2 : X, oy = job ? ((int)d.Height - ph) / 2 : Y; if (ox < 0 || oy < 0 || ox + W > (int)d.Width || oy + ph > (int)d.Height) return;
     const int kind = d.Format == DXGI_FORMAT_R8G8B8A8_UNORM || d.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || d.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS ? 1 : d.Format == DXGI_FORMAT_R10G10B10A2_UNORM ? 2 : d.Format == DXGI_FORMAT_B8G8R8A8_UNORM ? 3 : d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 4 : 0;
     ComPtr<ID3D11Device> dev; bb->GetDevice(&dev); ComPtr<ID3D11DeviceContext> cx; if (dev) dev->GetImmediateContext(&cx); if (!kind || !cx) { dead = true; Log("options window: the picture's format is %d: the window cannot be drawn; the rows stand in Settings > Display again", (int)d.Format); Shut(-1, 0); return; }
     if (kind == 4 && !half[255]) for (int i = 1; i < 256; ++i) { int e; const float m = frexpf(i / 255.0f, &e); half[i] = (USHORT)(((e + 14) << 10) + (int)((m * 2 - 1) * 1024 + 0.5f)); }
@@ -361,15 +384,16 @@ static void Give(const game::RendererData* rd)
         for (int y = 0; y < H; ) { if (same(y)) { ++y; continue; } int e = y + 1; while (e < H && e - y < 128 && !same(e)) ++e; const int rows = e - y; strip.resize((size_t)W * rows * bytes); Convert(kind, px + (size_t)y * W, W * rows, strip.data()); const D3D11_BOX part = { 0, (UINT)y, 0, (UINT)W, (UINT)e, 1 }; cx->UpdateSubresource(tex.Get(), 0, &part, strip.data(), (UINT)W * bytes, 0); memcpy(shown_.data() + (size_t)y * W, px + (size_t)y * W, (size_t)W * rows * 4); sent += rows; y = e; }
         static int said = 0; if (said++ < 5) Log("options window: drawn in %.1f ms, %d of %d lines new", NowMs() - t0, sent, H);
     }
-    cx->CopySubresourceRegion(bb.Get(), 0, (UINT)X, (UINT)Y, 0, tex.Get(), 0, nullptr);
-    if (!arrow) return; static UINT mark[kTipW * kTipH]; static UINT64 wide[kTipW * kTipH]; const int ax = (int)mx, ay = (int)my, w = ax + kTipW > W ? W - ax : (int)kTipW, h = ay + kTipH > H ? H - ay : (int)kTipH; if (w < 1 || h < 1) return;
+    { const D3D11_BOX whole = { 0, 0, 0, (UINT)W, (UINT)ph, 1 }; cx->CopySubresourceRegion(bb.Get(), 0, (UINT)ox, (UINT)oy, 0, tex.Get(), 0, &whole); }
+    if (!arrow || job) return; static UINT mark[kTipW * kTipH]; static UINT64 wide[kTipW * kTipH]; const int ax = (int)mx, ay = (int)my, w = ax + kTipW > W ? W - ax : (int)kTipW, h = ay + kTipH > H ? H - ay : (int)kTipH; if (w < 1 || h < 1) return;
     for (int y = 0; y < kTipH; ++y) for (int x = 0; x < kTipW; ++x) { bool edge; const bool in = InArrow(x, y, &edge); mark[y * kTipW + x] = in ? (edge ? 0x000000u : 0xf0f5f0u) : x < w && y < h ? px[(size_t)(ay + y) * W + ax + x] & 0xffffffu : 0u; }
     Convert(kind, mark, kTipW * kTipH, wide); cx->UpdateSubresource(tip.Get(), 0, nullptr, wide, kTipW * bytes, 0); const D3D11_BOX part = { 0, 0, 0, (UINT)w, (UINT)h, 1 }; cx->CopySubresourceRegion(bb.Get(), 0, (UINT)(X + ax), (UINT)(Y + ay), 0, tip.Get(), 0, &part);
 }
 static void Frame(const game::RendererData* rd)   // every frame of the main thread, over the finished picture and the frame counter
 {
-    if (state != 1 || dead || !OnMainThread()) return;
-    if (!g_background) { static bool was = false; const bool down = (GetAsyncKeyState(VK_F10) & 0x8000) && GetForegroundWindow() == g_gameWindow; if (down && !was) { if (open) Shut(-1, 0); else Open(false); } was = down; }
+    static SRWLOCK one = SRWLOCK_INIT; if (state != 1 || dead) return; const bool job = fargrass::Busy(), main_ = OnMainThread(); if (!main_ && !(job && open)) return; if (!TryAcquireSRWLockExclusive(&one)) return; struct Free { ~Free() { ReleaseSRWLockExclusive(&one); } } release;
+    if (job) { static ULONGLONG at = 0; const ULONGLONG t = GetTickCount64(); if (t - at > 250) { at = t; dirty = true; } } if (!main_) { Give(rd); return; }   // the loading screens are drawn by a thread of their own: the panel stays up over them
+    if (!g_background) { static bool was = false; const bool down = (GetAsyncKeyState(VK_F10) & 0x8000) && GetForegroundWindow() == g_gameWindow; if (down && !was && !job) { if (open) Shut(-1, 0); else Open(false); } was = down; }
     if (!open) { if (tex && !holding) { tex.Reset(); tip.Reset(); shown_.clear(); shown_.shrink_to_fit(); } return; }
     std::vector<In> list; AcquireSRWLockExclusive(&lock); list.swap(came); ReleaseSRWLockExclusive(&lock); Act(list, NowMs()); if (open) Give(rd);
 }
@@ -381,9 +405,14 @@ static bool Console(const char* c)
     if (sscanf_s(c, "page %d", &a) == 1 && a >= 0 && a < kTabCount) { Page(a); return true; } if (sscanf_s(c, "row %d", &a) == 1 && a >= 0 && a <= (int)lines[tab].size() + 1) { row = a; dirty = true; return true; }
     if (sscanf_s(c, "press %d %x", &a, &b) == 2) { Act({ { 0, a, b, 0, 0 }, { 2, a, b, 0, 0 } }, NowMs()); return true; }
     if (sscanf_s(c, "mouse %f %f", &x, &y) == 2) { if (!px) return false; if (dirty) { Draw(); shown_.clear(); } arrow = true; mx = x * s; my = y * s; Act({ { 3, 1, 0, 0, 0 }, { 0, 1, 0, 0, 0 }, { 2, 1, 0, 0, 0 } }, NowMs()); return true; }
+    if (sscanf_s(c, "grass %d %d", &a, &b) == 2) { using fargrass::job; job.phase = (fargrass::Job::Phase)a; job.blocks = 182; job.done = b; job.from = NowMs() - b * 3300.0; job.good = b == 182; strcpy_s(job.what, job.good ? "215 MB, the whole Commonwealth." : "Cancelled. Nothing was changed."); dirty = true; return true; }   // the panel as it would look: phase, blocks done
     a = 3840; b = 2160; if (sscanf_s(c, "picture %259s %d %d", file, (unsigned)sizeof file, &a, &b) >= 1) {
         if (!Fit(a, b)) return false; Draw(); BITMAPINFOHEADER h = { sizeof h, W, -H, 1, 32 }; BITMAPFILEHEADER fh = {}; fh.bfType = 0x4d42; fh.bfOffBits = sizeof fh + sizeof h; fh.bfSize = fh.bfOffBits + (DWORD)(W * H * 4); FILE* f = nullptr; if (fopen_s(&f, file, "wb") || !f) return false; fwrite(&fh, sizeof fh, 1, f); fwrite(&h, sizeof h, 1, f); fwrite(px, 4, (size_t)W * H, f); fclose(f); shown_.clear(); dirty = true; return true; }
     return false;
 }
 }   // namespace optwin
+extern "C++" { static void GrassFileReady()   // a new grass file is in its place: the row that uses it goes on if it was off
+{
+    const int i = f4opt::IndexOf("F4RHI_GRASS_FAR"); char v[f4opt::VALUE] = ""; if (i < 0 || (f4opt::Get(i, v, sizeof v) && v[0] && strcmp(v, "0"))) return; f4opt::Apply() = OptionApply; if (f4opt::Set(i, "3", false)) g_optionsSaveAt.store(GetTickCount64() + 1000, std::memory_order_relaxed);
+} }
 extern "C" __declspec(dllexport) int __cdecl F4RHI_OptionsWindowTest(const char* words) { return words && optwin::Ready() && !optwin::handOut && optwin::Console(words) ? 1 : 0; }   // without the game only
