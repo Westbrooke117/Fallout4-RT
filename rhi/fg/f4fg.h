@@ -74,6 +74,8 @@ struct Stats {
     double startWaitMs;                           // time waited in FrameStart, average over the last 60 frames
     double readyAfterMs;                          // the same to the card having finished the frame's pictures (the evaluates), as seen by the presenting thread
     double firstAfterMs;                          // the same to the first picture of the frame (a generated one when there are any)
+    double makeGpuMs;                             // the card's time for the evaluates of a rendered frame, smoothed
+    double onScreenMs, onScreenMostMs; unsigned onScreenSeen;   // from a picture's Present to the display showing it, mean and longest of onScreenSeen pictures since the last call (onscreen.h)
 };
 
 // 0 when frame generation cannot run here (the reason is logged), else the largest multiplier (2: one generated frame

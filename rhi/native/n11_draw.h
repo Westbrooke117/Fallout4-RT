@@ -788,6 +788,20 @@ inline bool Context::StagingReady(ResourceCore* core, UINT flags)
     return core->lastWriteFence <= dev->fence->GetCompletedValue();
 }
 
+// Formats that differ only in how a texel's bits are read, as one number: the family's format without a type (DXGI numbers them in rows).
+inline int FormatFamily(DXGI_FORMAT f)
+{
+    static const unsigned char first[] = { 1, 5, 9, 15, 19, 23, 26, 27, 33, 39, 44, 48, 53, 60, 65, 66, 67, 68, 69, 70, 73, 76, 79, 82, 85, 86, 87, 88, 89, 94, 97, 100 };
+    const int n = (int)f; if (n == DXGI_FORMAT_B8G8R8A8_TYPELESS || n == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) return 87; if (n == DXGI_FORMAT_B8G8R8X8_TYPELESS || n == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB) return 88; if (n == DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM) return 23;
+    int family = n; for (unsigned char a : first) if (a <= n) family = a; return n >= 100 ? n : family;
+}
+// May one be copied into the other? The same family; or blocks (and the shared exponent) to and from whole numbers of the same size, as both interfaces allow.
+inline bool FormatsCopy(DXGI_FORMAT a, DXGI_FORMAT b)
+{
+    const int x = FormatFamily(a), y = FormatFamily(b); if (x == y) return true;
+    auto pair = [&](int p, int q) { return (x == p && y == q) || (x == q && y == p); };
+    for (int bc : { 70, 79 }) if (pair(bc, 9) || pair(bc, 15)) return true; for (int bc : { 73, 76, 82, 94, 97 }) if (pair(bc, 1)) return true; return pair(67, 39);
+}
 inline bool IsBlockCompressed(DXGI_FORMAT f) { return (f >= DXGI_FORMAT_BC1_TYPELESS && f <= DXGI_FORMAT_BC5_SNORM) || (f >= DXGI_FORMAT_BC6H_TYPELESS && f <= DXGI_FORMAT_BC7_UNORM_SRGB); }
 // A box of texels between two subresources in CPU memory, clipped to both. Sizes are in texels; rows are rows of 4x4
 // blocks for a block-compressed format. srcRowBytes: the bytes of one full source row (which gives the size of a texel).
@@ -804,11 +818,36 @@ inline void CopyRows(unsigned char* dst, UINT dstRowPitch, UINT dstSlicePitch, U
         memcpy(dst + (size_t)(dz + z) * dstSlicePitch + (size_t)(dy / blk + r) * dstRowPitch + (size_t)(dx / blk) * unit,
                src + (size_t)(box.front + z) * srcSlicePitch + (size_t)(box.top / blk + r) * srcRowPitch + (size_t)(box.left / blk) * unit, (size_t)cols * unit);
 }
+// Does a copy between these two subresources fit? Direct3D 11 leaves one out that does not (another format, a level that is not there) and cuts a box at the edges. Direct3D 12
+// refuses the whole command list for it and the device is lost: the game's character creator copies its face mask into an 8-bit texture whatever the file on the disk holds.
+struct CopySide { DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; UINT w = 0, h = 0, d = 0; };
+inline bool SideOf(const ResourceCore* c, UINT sub, CopySide* s)
+{
+    if (sub >= c->mips * c->array * c->planes) return false;
+    if (c->usage == D3D11_USAGE_STAGING) { if (sub >= c->footprints.size()) return false; const D3D12_SUBRESOURCE_FOOTPRINT& f = c->footprints[sub].Footprint; s->format = f.Format; s->w = f.Width; s->h = f.Height; s->d = f.Depth; }
+    else { const D3D12_RESOURCE_DESC r = c->r.res->GetDesc(); const UINT mip = sub % c->mips; s->format = r.Format; s->w = (UINT)(r.Width >> mip); s->h = r.Height >> mip; s->d = r.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? r.DepthOrArraySize >> mip : 1; }
+    if (!s->w) s->w = 1; if (!s->h) s->h = 1; if (!s->d) s->d = 1; if (IsBlockCompressed(s->format)) { s->w = (s->w + 3) & ~3u; s->h = (s->h + 3) & ~3u; } return true;
+}
+inline void CopyLeftOut(const char* what, const ResourceCore* dst, UINT dstSub, const ResourceCore* src, UINT srcSub)
+{
+    static std::atomic<int> said{ 0 }; if (said++ < 8) Log("native: %s that does not fit was left out, as Direct3D 11 does: %ux%u format %d level %u into %ux%u format %d level %u", what, src->width, src->height, (int)src->format, srcSub, dst->width, dst->height, (int)dst->format, dstSub);
+}
+// The part to copy comes back in `part` when it had to be cut (`cut`).
+inline bool CopyFits(const ResourceCore* dst, UINT dstSub, UINT x, UINT y, UINT z, const ResourceCore* src, UINT srcSub, const D3D11_BOX* box, D3D11_BOX* part, bool* cut)
+{
+    CopySide d, s; if (!SideOf(dst, dstSub, &d) || !SideOf(src, srcSub, &s) || dst->samples != src->samples) return false;
+    if (dst->planes == 1 && src->planes == 1 && !FormatsCopy(d.format, s.format)) return false;
+    const D3D11_BOX all = { 0, 0, 0, s.w, s.h, s.d }; *part = box ? *box : all; *cut = false; D3D11_BOX& b = *part;
+    auto edge = [&](UINT& v, UINT64 most) { if (v > most) { v = (UINT)most; *cut = true; } }; edge(b.right, s.w); edge(b.bottom, s.h); edge(b.back, s.d); if (b.right <= b.left || b.bottom <= b.top || b.back <= b.front) return false;
+    const bool sb = IsBlockCompressed(s.format), db = IsBlockCompressed(d.format); if (sb != db) return true;   // (blocks and whole numbers count differently: none in this game)
+    if (x >= d.w || y >= d.h || z >= d.d) return false; edge(b.right, (UINT64)b.left + d.w - x); edge(b.bottom, (UINT64)b.top + d.h - y); edge(b.back, (UINT64)b.front + d.d - z); return true;
+}
 // One subresource (or a box of it) from src to dst at (dx, dy, dz). Either side may be a staging texture, which is a
 // buffer laid out by footprints.
 inline void Context::CopyTexel(ResourceCore* dst, UINT dstSub, UINT dx, UINT dy, UINT dz, ResourceCore* src, UINT srcSub, const D3D11_BOX* box)
 {
     if (HdrCopyRefused(dst, src)) return;
+    D3D11_BOX part; bool cut = false; if (!CopyFits(dst, dstSub, dx, dy, dz, src, srcSub, box, &part, &cut)) { CopyLeftOut("a copy", dst, dstSub, src, srcSub); return; } if (cut) box = &part;
     if (IsStaging(dst) && IsStaging(src)) {   // both are CPU memory (and Direct3D 12 has no footprint-to-footprint copy): copied here, once the GPU has written what it still had to
         if (dstSub >= dst->footprints.size() || srcSub >= src->footprints.size()) return;
         WaitForStaging(src); WaitForStaging(dst); Open();
@@ -842,8 +881,10 @@ inline void STDMETHODCALLTYPE Context::CopyResource(ID3D11Resource* dstR, ID3D11
     ResourceCore* dst = CoreOf(dstR); ResourceCore* src = CoreOf(srcR); if (!dst || !src || dst == src || FAILED(Open())) return;
     if (dst->dim == D3D11_RESOURCE_DIMENSION_BUFFER) { D3D11_BOX all = { 0, 0, 0, src->width, 1, 1 }; CopySubresourceRegion(dstR, 0, 0, 0, 0, srcR, 0, &all); return; }
     if (prof) ProfTexture(GpuProf::kCopy, dst);
+    if (src->dim != dst->dim || src->width != dst->width || src->height != dst->height || src->depth != dst->depth || src->mips != dst->mips || src->array != dst->array) { CopyLeftOut("a whole copy", dst, 0, src, 0); return; }
     if (!IsStaging(dst) && !IsStaging(src)) {
         if (HdrCopyRefused(dst, src)) return;
+        D3D11_BOX part; bool cut = false; if (!CopyFits(dst, 0, 0, 0, 0, src, 0, nullptr, &part, &cut)) { CopyLeftOut("a whole copy", dst, 0, src, 0); return; }
         RequireAll(&dst->r, D3D12_RESOURCE_STATE_COPY_DEST); RequireAll(&src->r, D3D12_RESOURCE_STATE_COPY_SOURCE);
         rec->list->CopyResource(dst->r.res.Get(), src->r.res.Get()); return;
     }
@@ -892,7 +933,7 @@ inline void STDMETHODCALLTYPE Context::CopySubresourceRegion(ID3D11Resource* dst
 // CPU data into one subresource of a GPU texture, through upload memory.
 inline void Context::WriteSubresource(ResourceCore* dst, UINT sub, const D3D11_BOX* box, const void* data, UINT rowPitch, UINT depthPitch)
 {
-    Note("write", sub); CheckAlive(dev, "start of a texture write"); hitch::Scope hs(hitch::kTexWrite);
+    Note("write", sub); CheckAlive(dev, "start of a texture write"); hitch::Scope hs(hitch::kTexWrite); if (sub >= dst->mips * dst->array) { CopyLeftOut("a write", dst, sub, dst, sub); return; }
     UINT mip = sub % dst->mips;
     UINT w = dst->width >> mip, h = dst->height >> mip, dp = dst->dim == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? dst->depth >> mip : 1; if (!w) w = 1; if (!h) h = 1; if (!dp) dp = 1;
     UINT x = 0, y = 0, z = 0;

@@ -299,7 +299,8 @@ static void RestirTests(const Camera& cam, const std::string& out)
     { SetLights({ lamp, closet }, centre); Img ref = RRef(in, q); double e[2][4]; const int at[4] = { 1, 2, 4, 8 };
       for (int m = 0; m < 2; ++m) { if (m) restir.ResetHistory(); else passes.ResetHistory(); frameIndex = 5000; for (int i = 1, k = 0; i <= 8; ++i) { RFrame(in, in, q, m != 0); if (i == at[k]) { Img g = RHalf(m != 0); e[m][k++] = RelError(g, ref); if (i == 1) SavePng(out + (m ? "restir_interior_first_frame_new.png" : "restir_interior_first_frame_old.png"), g, 1, 2); } } }
       printf("        interior, frames 1, 2, 4, 8: old %.4f %.4f %.4f %.4f      ReSTIR %.4f %.4f %.4f %.4f\n", e[0][0], e[0][1], e[0][2], e[0][3], e[1][0], e[1][1], e[1][2], e[1][3]);
-      Expect(e[1][0] < 0.8 * e[0][0] && e[1][2] < 0.06, "without history ReSTIR is nearer the reference than the old pass on the first frame: %.4f against %.4f (on the fourth %.4f against %.4f: since the old pass shares out white spots it catches up)", e[1][0], e[0][0], e[1][2], e[0][2]); }
+      // (ReSTIR was the nearer one on the first frame until the filter learned to smooth what has no history yet, for both: rt_test_young.inl)
+      Expect(e[0][0] < 0.06 && e[1][0] < 0.06 && e[0][2] < 0.035 && e[1][2] < 0.035, "without history both are near the reference at once: first frame %.4f and %.4f (ReSTIR) (< 0.06), fourth %.4f and %.4f (< 0.035)", e[0][0], e[1][0], e[0][2], e[1][2]); }
 
     // ---- a lamp switched off; a door closed ----
     printf("light that changes (share of the vanished light still in the picture after 1, 2, 4, 8, 16, 32 frames):\n");

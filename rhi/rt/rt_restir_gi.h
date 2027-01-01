@@ -40,7 +40,7 @@ struct RestirSettings {
     float validateTol = 0.05f;     // a validated hit may be this share of the distance off (plus twice the ray bias)
     UINT debug = 0;                // 0, or what Result() shows instead of light: 1 the reservoir's weight W / pi (grey), 2 the sample's age (blue new, red 32 frames), 3 the sample count M (blue 0, red maxHistory), 4 neighbour sample used (green) / blocked (red)
     // the own denoiser (rt_denoise.hlsl on the trace grid); not used when `denoiser` is set
-    UINT history = 12, atrous = 3; float clampK = 4.0f, sigma = 4.0f;
+    UINT history = 12, atrous = 3; float clampK = 4.0f, sigma = 4.0f; UINT young = 8, youngGain = 64;   // (the last two: as rtp::Settings::giYoung)
     // camera cuts: the history is dropped when the camera moves this far in a frame (scene units) or turns past this cosine
     float cutDistance = 1500.0f, cutCosine = 0.3f;
 };

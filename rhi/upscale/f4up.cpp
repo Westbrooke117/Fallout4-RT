@@ -67,7 +67,11 @@ bool Upscaler::Init(ID3D12Device* device, Kind kind, LogFn log)
         const ffxReturnCode_t r = ffx.query(nullptr, &q.header);
         if (r != FFX_API_RETURN_OK || !count) { snprintf(why_, sizeof why_, "AMD's loader offers no upscaler for this card (code %u; is amd_fidelityfx_upscaler_dx12.dll beside it?)", r); return false; }
         char all[256] = ""; for (uint64_t i = 0; i < count && i < 16; ++i) if (names[i]) { strncat_s(all, i ? ", " : "", _TRUNCATE); strncat_s(all, names[i], _TRUNCATE); }
-        Say("FSR: versions this card can run: %s (the newest is taken)", all);
+        // F4RHI_FSR_VERSION=3.1 (or any start of a version's number): the newest of the listed versions that begins so. FSR 3.1 is the lighter one on cards that run the machine-learning model too.
+        char want[16] = ""; if (GetEnvironmentVariableA("F4RHI_FSR_VERSION", want, sizeof want) >= sizeof want) want[0] = 0;
+        fsrVersion_ = 0; const char* taken = "the newest"; const size_t len = strlen(want);
+        for (uint64_t i = 0; len && i < count && i < 16 && !fsrVersion_; ++i) if (names[i] && !strncmp(names[i], want, len) && (!names[i][len] || names[i][len] == '.' || want[len - 1] == '.')) { fsrVersion_ = ids[i]; taken = names[i]; }
+        Say("FSR: versions this card can run: %s (%s is taken%s%s)", all, taken, len && !fsrVersion_ ? "; none matches F4RHI_FSR_VERSION=" : "", len && !fsrVersion_ ? want : "");
 #else
         snprintf(why_, sizeof why_, "this build has no FSR (no FidelityFX SDK at build time)"); return false;
 #endif
@@ -141,6 +145,7 @@ bool Upscaler::Ensure(const f4dlss::Inputs& in)
         d.maxRenderSize = { in.renderW, in.renderH }; d.maxUpscaleSize = { in.outW, in.outH }; d.fpMessage = FsrMessage;
         d.flags = (in.hdr || hdrSignal_ ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE : 0) | (in.autoExposure ? FFX_UPSCALE_ENABLE_AUTO_EXPOSURE : 0) | (in.depthInverted ? FFX_UPSCALE_ENABLE_DEPTH_INVERTED : 0) |
                   (in.mvAtOutputSize ? FFX_UPSCALE_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS : 0) | (in.mvJittered ? FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION : 0) | (check ? FFX_UPSCALE_ENABLE_DEBUG_CHECKING : 0);
+        ffxOverrideVersion pick = {}; pick.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION; pick.versionId = fsrVersion_; if (fsrVersion_) back.header.pNext = &pick.header;
         ffxContext c = nullptr; code = (int)ffx.create(&c, &d.header, nullptr);
         if (code == FFX_API_RETURN_OK && c) { context_ = c;
             ffxQueryGetProviderVersion v = {}; v.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION; if (ffx.query(&c, &v.header) == FFX_API_RETURN_OK && v.versionName) snprintf(name_, sizeof name_, "FSR %s", v.versionName);

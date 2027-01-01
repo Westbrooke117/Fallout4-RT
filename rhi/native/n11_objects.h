@@ -114,6 +114,8 @@ struct Device {
     ID3D12GraphicsCommandList* InitList();           // initLock held by the caller
     void SubmitInit();                               // submitLock held by the caller
     D3D12_GPU_DESCRIPTOR_HANDLE SamplerTable(SamplerState* const* samplers, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* handles);
+    std::vector<SamplerState*> samplerStates;   // every one made (under stateLock; they stay)
+    void WriteSampler(SamplerState* s); bool NewSamplerHeap(); void SetBias(float& which, float bias);
 };
 inline void DeviceAddRef(Device* d) { ++d->comRefs; }     // a child the caller holds shows in the device's count, as in Direct3D 11
 void DeviceUnheld(Device* d);                             // a count reached zero: destroys the device if nothing of it is held any more (n11_device.h)
@@ -561,7 +563,9 @@ inline D3D12_SAMPLER_DESC ToD3D12(const D3D11_SAMPLER_DESC& s)
     d.MipLODBias = s.MipLODBias; d.MaxAnisotropy = s.MaxAnisotropy; d.ComparisonFunc = (D3D12_COMPARISON_FUNC)(s.ComparisonFunc ? s.ComparisonFunc : D3D11_COMPARISON_NEVER);
     memcpy(d.BorderColor, s.BorderColor, sizeof d.BorderColor); d.MinLOD = s.MinLOD; d.MaxLOD = s.MaxLOD; return d;
 }
-// Added to the mip bias of every sampler made from now on that is not a comparison sampler and may read mips (N11_SetMipBias;
+// Added to the mip bias of every sampler that is not a comparison sampler and may read mips (N11_SetMipBias;
 // 0 unless an upscaler renders below the output size: textures are then sampled as for the output size).
 inline float& MipBias() { static float bias = 0; return bias; }
+// ... and this much more for the anisotropic ones, with which the game reads the textures of the world (N11_SetTextureBias, at any time; cube maps, tables and the picture itself are read through others).
+inline float& TextureBias() { static float bias = 0; return bias; }
 }   // namespace n11

@@ -98,7 +98,9 @@ struct Settings {
     UINT shadowHistory = 24, giHistory = 48;      // most frames accumulated
     UINT shadowAtrous = 3, giAtrous = 4;          // filter iterations (steps 1, 2, 4, ...)
     float shadowClamp = 1.0f, giClamp = 4.0f;     // history clamp (0: off). Shadows: in standard deviations of the neighbourhood's samples. Indirect light: in standard errors of the neighbourhood's mean, against the history's mean there
+    bool giChecker = false;             // indirect light: a ray at every other half-resolution pixel, the other half of them next frame; the gaps are filled from the traced neighbours on the same surface (rt_gi.hlsl trace_checker; own denoiser only)
     float giSpots = 1.0f;               // indirect light: what a sample has above this many times its neighbours' mean is shared out over them (0: off; steps of a quarter; rt_denoise.hlsl "white spots")
+    UINT giYoung = 12, giYoungGain = 64;   // indirect light: for so many frames (0: off; at most 255) a pixel's variance is taken from further out as well, times the second (rt_denoise.hlsl "young")
     float shadowSigma = 3.0f, giSigma = 4.0f;     // luma edge-stopping, in standard deviations
     bool level = true;                  // indirect light from a denoiser outside: its detail at the own filter's brightness (rt_denoise.hlsl "level"); false: as it comes
     UINT levelFrames = 32;              // with level: over so many frames that detail is averaged (rt_denoise.hlsl "level_steady"); 0: not at all
@@ -243,13 +245,14 @@ public:
     ID3D12Resource* ShadowResult() const { return shadowResult_; }   // full resolution, R16G16B16A16_FLOAT
     ID3D12Resource* GiResult() const { return giResult_; }           // full resolution
     ID3D12Resource* GiHalf() const { return giHalfResult_; }         // half resolution, before the upsample
+    bool GiCheckered() const { return settings.giChecker && settings.denoise && !giHanded_ && !(settings.nrdGi && nrdBegun_); }
     ID3D12Resource* GiHistory() const { return giHistory_; }         // half resolution: the accumulation, a = frames accumulated (for tests)
     UINT HalfWidth() const { return hw_; } UINT HalfHeight() const { return hh_; }   // of the textures
     UINT RenderWidth() const { return rw_; } UINT RenderHeight() const { return rh_; }   // the rectangle of the last Bind: what is valid in the results (half-resolution ones: (n + 1) / 2)
 
 private:
     struct Tex { Microsoft::WRL::ComPtr<ID3D12Resource> r; D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON; };
-    enum { kPasses = 48, kSrvs = 10, kUavs = 4, kSlots = kSrvs + kUavs, kPipelines = 18 };
+    enum { kPasses = 48, kSrvs = 10, kUavs = 4, kSlots = kSrvs + kUavs, kPipelines = 20 };
     bool LsNeed(Tex& t, UINT w, UINT h, DXGI_FORMAT f);
     bool MakeTex(Tex& t, UINT w, UINT h, DXGI_FORMAT f);
     bool OwnTextures(UINT scale);       // the own denoiser's history, moments and second filter texture of a signal (1 shadows, 2 indirect light), made the first time it runs
@@ -267,7 +270,7 @@ private:
     Tex blue_, geo_[2], geoHalf_[2], shRaw_, shHist_[2], shMom_[2], shFilt_[2], giRaw_, giHist_[2], giMom_[2], giFilt_[2], giFull_, giPrev_, giRawFull_, giOutside_, giLevel_[2], giDetail_[2], giChange_[2], giGive_;   // giRawFull_: made on first use (Settings::giFull)
     Tex lsRaw_, lsHalf_, lsSig_, lsRes_[2], lsUd_, lsUs_, lsAccD_[2], lsAccS_[2], lsHistD_[2], lsMomD_[2], lsFiltD_[2], lsHistS_[2], lsMomS_[2], lsFiltS_[2], lsOutD_, lsOutS_, lsShare_[2];
     Tex lsCen_; Microsoft::WRL::ComPtr<ID3D12Resource> lsCenRead_; UINT lsCenPitch_ = 0; bool lsCenAsked_ = false;
-    bool lsReset_ = true, lsHookRaw_ = false; UINT lsHeldAt_ = ~0u - 1 /* the frame lsShare_ last took the raw estimates (Lights: hold) */, lsLast_ = ~0u, geoCur_ = 0, prepFrame_ = 0, lsW_ = 0, lsH_ = 0; UINT64 lsBytes_ = 0;
+    bool lsReset_ = true, lsHookRaw_ = false; UINT lsHeldAt_ = ~0u - 1 /* the frame lsShare_ last took the raw estimates (Lights: hold) */, lsLast_ = ~0u, lsResAt_ = ~0u - 1, lsAccAt_ = ~0u - 1 /* the frames lsRes_ and lsAcc_ were last written */, geoCur_ = 0, prepFrame_ = 0, lsW_ = 0, lsH_ = 0; UINT64 lsBytes_ = 0;
     ID3D12Resource* lsDiffuse_ = nullptr; ID3D12Resource* lsSpecular_ = nullptr; ID3D12Resource* lsShares_ = nullptr;
     unsigned char* cbAt_ = nullptr;
     UINT w_ = 0, h_ = 0, hw_ = 0, hh_ = 0, rw_ = 0, rh_ = 0, rhw_ = 0, rhh_ = 0, inc_ = 0, maxTex_ = 0, pass_ = 0, cbSlot_ = 0, cur_ = 0;

@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 #include "../submit_thread.h"
+#include "onscreen.h"
 #include "nvsdk_ngx.h"
 #include "nvsdk_ngx_helpers_dlssg_d3d.h"
 
@@ -47,7 +48,7 @@ struct State {
     ComPtr<ID3D12Fence> fence; UINT64 fenceValue = 0; std::mutex submitLock;   // Execute + Signal as one step, from either thread
     Ring hostRing, presentRing; ComPtr<ID3D12GraphicsCommandList> hostList, presentList;
     // host thread
-    unsigned long long hostFrames = 0; double lastHostTime = 0, interval = 0, lastHeld = 0, heldSum = 0, heldMs = 0; bool needReset = true; UINT64 lastEval = 0;
+    unsigned long long hostFrames = 0; bool longBefore = false; double lastHostTime = 0, interval = 0, lastHeld = 0, heldSum = 0, heldMs = 0; bool needReset = true; UINT64 lastEval = 0;
     double evalMsSum = 0, evalMs = 0; int evalMsCount = 0;
     // presenting thread
     std::thread thread; std::mutex lock; std::condition_variable wake, done; std::deque<Job> jobs; int unfinished = 0; bool quit = false;
@@ -56,6 +57,7 @@ struct State {
     std::mutex timesLock; std::vector<double> times; std::vector<unsigned char> timesGenerated; int lastSet = 0;
     HANDLE timer = nullptr, hostTimer = nullptr;
     std::atomic<double> gpuBusy{ 0 }, softHeld{ 0 }; std::atomic<UINT64> lastJobFence{ 0 }, prevJobFence{ 0 }; std::atomic<double> lastDone{ 0 }; double startWaitSum = 0, startWaitMs = 0;
+    ComPtr<ID3D12QueryHeap> stamps; ComPtr<ID3D12Resource> stampsRead; UINT64 stampFence[8] = {}, stampRate = 0; double makeMs = 0; OnScreen screen;   // the card's time for the evaluates: two stamps a frame, eight frames in turn
     std::mutex delayLock; double shownSum = 0, firstSum = 0, readySum = 0, shownMs = 0, firstMs = 0, readyMs = 0; int delayCount = 0; unsigned long long presentId = 0;
 };
 // On the heap and never destroyed: at process exit the presenting thread is gone without having been joined, and the
@@ -136,6 +138,7 @@ bool MakeFeature()
     UINT64 v = Run(s.hostRing, s.hostList.Get()); WaitFence(v);
     Log("fg: DLSS-FG feature %ux%u (render %ux%u), format %d, UI recomposition %d: 0x%08x", s.d.width, s.d.height, s.renderW, s.renderH, (int)s.d.format, s.d.uiRecomposition ? 1 : 0, (unsigned)r);
     if (NVSDK_NGX_FAILED(r)) { s.feature = nullptr; return false; }
+    s.lastHostTime = 0;   // (the time this took is not a frame's)
     s.needReset = true; return true;
 }
 
@@ -151,6 +154,7 @@ void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigne
     const unsigned long long id = ++s.presentId;
     if (s.d.presentMarker) s.d.presentMarker(0, tag, id, generatedFrame);
     HRESULT hr = s.swap->Present(sync, (!sync && s.d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    s.screen.Presented(s.swap.Get());
     if (s.d.presentMarker) s.d.presentMarker(1, tag, id, generatedFrame);
     double t = Now(); s.lastPresentTime = t;
     if (FAILED(hr)) { ++s.presentFailed; s.presentResult = hr; }
@@ -199,6 +203,9 @@ void PresentThread()
 int Init(const InitDesc& desc)
 {
     if (s.up) return s.maxMultiplier;
+    // nothing of an earlier time (it was switched off and is switched on again): the new fence counts from 0
+    s.fenceValue = s.lastEval = 0; s.lastJobFence = s.prevJobFence = 0; s.jobs.clear(); s.unfinished = 0; s.lastSet = 0; s.chosen = 1; s.needReset = true; s.trim = false; s.lastGenerated = 0;
+    s.longBefore = false; s.lastHostTime = s.interval = s.lastHeld = s.lastPresentTime = 0; s.gpuBusy = s.softHeld = s.lastDone = 0;
     s.d = desc; s.device = desc.device; s.queue = desc.queue; s.swap = desc.swapChain;
     if (!s.device || !s.queue || !s.swap || !desc.width || !desc.height) { Log("fg: device, queue, swap chain and size are needed"); return 0; }
     s.renderW = desc.renderWidth ? desc.renderWidth : desc.width; s.renderH = desc.renderHeight ? desc.renderHeight : desc.height;
@@ -227,6 +234,9 @@ int Init(const InitDesc& desc)
     s.maxMultiplier = (int)multiMax + 1;
     if (NVSDK_NGX_FAILED(r = NVSDK_NGX_D3D12_AllocateParameters(&s.params)) || !s.params) { Log("fg: no parameter map, 0x%08x", (unsigned)r); s.maxMultiplier = 0; return 0; }
     if (!MakeTextures()) { Log("fg: textures not created"); s.maxMultiplier = 0; return 0; }
+    { D3D12_QUERY_HEAP_DESC q = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 16, 0 }; D3D12_HEAP_PROPERTIES heap = {}; heap.Type = D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC b = {}; b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; b.Width = 128; b.Height = b.DepthOrArraySize = b.MipLevels = 1; b.SampleDesc.Count = 1; b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+      for (auto& f : s.stampFence) f = 0; s.makeMs = 0; s.screen = OnScreen();
+      if (FAILED(s.queue->GetTimestampFrequency(&s.stampRate)) || !s.stampRate || FAILED(s.device->CreateQueryHeap(&q, IID_PPV_ARGS(&s.stamps))) || FAILED(s.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&s.stampsRead)))) s.stamps.Reset(); }
     if (!MakeFeature()) { s.maxMultiplier = 0; return 0; }
     s.quit = false; s.thread = std::thread(PresentThread); s.up = true;
     return s.maxMultiplier;
@@ -252,7 +262,7 @@ void Shutdown()
     for (auto& set : s.interp) for (auto& t : set) t.Reset(); for (auto& t : s.real) t.Reset(); s.buffers.clear();
     s.hostList.Reset(); s.presentList.Reset(); s.hostRing = Ring(); s.presentRing = Ring();
     if (s.timer) { CloseHandle(s.timer); s.timer = nullptr; } if (s.hostTimer) { CloseHandle(s.hostTimer); s.hostTimer = nullptr; }
-    s.fence.Reset(); s.swap.Reset(); s.queue.Reset(); s.device.Reset(); s.up = false; s.maxMultiplier = 0;
+    s.stamps.Reset(); s.stampsRead.Reset(); s.fence.Reset(); s.swap.Reset(); s.queue.Reset(); s.device.Reset(); s.up = false; s.maxMultiplier = 0;
 }
 
 void SetMultiplier(int multiplier)
@@ -280,7 +290,9 @@ HRESULT Present(const Frame& f, UINT syncInterval)
     double t = Now();
     // The host's own frame interval: from one call to the next, less the time the last call was held back here (so a
     // presenting thread that cannot keep up does not stretch the interval it paces by, which would never recover).
-    if (s.lastHostTime > 0) { double dt = t - s.lastHostTime - s.lastHeld - s.softHeld.exchange(0); if (dt < 0.001) dt = 0.001; if (dt > 0.25 || s.interval <= 0) s.interval = dt > 0.25 ? 0.25 : dt; else s.interval += (dt - s.interval) * 0.1; }
+    if (s.lastHostTime > 0) { double dt = t - s.lastHostTime - s.lastHeld - s.softHeld.exchange(0); if (dt < 0.001) dt = 0.001; if (dt > 0.25) dt = 0.25;
+        // One long frame (something is loaded, a feature is made) is not a new pace: taken for one, the pictures after it were spaced by it for two seconds. Two in a row count.
+        const bool lone = s.interval > 0 && dt > 3 * s.interval && !s.longBefore; s.longBefore = lone; if (!lone) { if (s.interval <= 0) s.interval = dt; else s.interval += (dt - s.interval) * 0.1; } }
     s.lastHostTime = t;
     { std::unique_lock<std::mutex> hold(s.lock); s.done.wait(hold, [] { return s.unfinished < kSets; }); }   // the set about to be written is no longer shown
     s.lastHeld = Now() - t; s.heldSum += s.lastHeld;
@@ -305,7 +317,12 @@ HRESULT Present(const Frame& f, UINT syncInterval)
     int generatedCount = evaluate && !reset ? multiplier - 1 : 0;
     if (!Begin(s.hostRing, s.hostList)) return E_FAIL;
     ID3D12GraphicsCommandList* l = s.hostList.Get();
-    bool realWritten = false; int made = 0;
+    bool realWritten = false; int made = 0; const int stamp = evaluate && generatedCount && s.stamps ? (int)(s.hostFrames % 8) : -1;
+    if (stamp >= 0) {
+        if (s.stampFence[stamp] && s.fence->GetCompletedValue() >= s.stampFence[stamp]) { UINT64* t = nullptr; D3D12_RANGE r = { (SIZE_T)stamp * 16, (SIZE_T)stamp * 16 + 16 }, none = {};
+            if (SUCCEEDED(s.stampsRead->Map(0, &r, (void**)&t))) { const double ms = t[stamp * 2 + 1] > t[stamp * 2] ? (t[stamp * 2 + 1] - t[stamp * 2]) * 1000.0 / s.stampRate : 0; s.stampsRead->Unmap(0, &none); if (ms > 0 && ms < 100) s.makeMs += (ms - s.makeMs) * (s.makeMs > 0 ? 0.05 : 1); } }
+        s.stampFence[stamp] = 0; l->EndQuery(s.stamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp * 2);
+    }
     if (evaluate) {
         Move(l, f.final.texture, f.final.state, kRead); Move(l, f.depth.texture, f.depth.state, kRead); Move(l, f.motion.texture, f.motion.state, kRead);
         Move(l, f.hudless.texture, f.hudless.state, kRead); Move(l, f.ui.texture, f.ui.state, kRead);
@@ -338,8 +355,9 @@ HRESULT Present(const Frame& f, UINT syncInterval)
         l->CopyResource(s.real[set].Get(), f.final.texture);
         Move(l, f.final.texture, D3D12_RESOURCE_STATE_COPY_SOURCE, f.final.state); Move(l, s.real[set].Get(), D3D12_RESOURCE_STATE_COPY_DEST, kWrite);
     }
+    if (stamp >= 0) { l->EndQuery(s.stamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp * 2 + 1); l->ResolveQueryData(s.stamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp * 2, 2, s.stampsRead.Get(), (UINT64)stamp * 16); }
     UINT64 v = Run(s.hostRing, l); if (!v) return E_FAIL;
-    if (evaluate) s.lastEval = v;
+    if (evaluate) s.lastEval = v; if (stamp >= 0) s.stampFence[stamp] = v;
     s.prevJobFence = s.lastJobFence.load(); s.lastJobFence = v;
     { std::lock_guard<std::mutex> hold(s.lock); s.jobs.push_back({ set, v, generatedCount, pace > 0 ? pace : 1.0 / 60, syncInterval, f.tag, t, Now() }); ++s.unfinished; }
     s.wake.notify_one();
@@ -363,7 +381,7 @@ void GetStats(Stats* out)
 {
     if (!out) return;
     out->hostFrames = s.hostFrames; out->presents = s.presents; out->generated = s.generated; out->evaluateFailed = s.evaluateFailed; out->presentFailed = s.presentFailed;
-    out->hostIntervalMs = s.interval * 1000.0; out->evalCpuMs = s.evalMs; out->heldMs = s.heldMs; out->multiplierNow = s.chosen; out->gpuFrameMs = s.gpuBusy.load() * 1000.0; out->startWaitMs = s.startWaitMs;
+    out->hostIntervalMs = s.interval * 1000.0; out->evalCpuMs = s.evalMs; out->heldMs = s.heldMs; out->multiplierNow = s.chosen; out->gpuFrameMs = s.gpuBusy.load() * 1000.0; out->startWaitMs = s.startWaitMs; out->makeGpuMs = s.makeMs; out->onScreenSeen = s.screen.Take(&out->onScreenMs, &out->onScreenMostMs);
     { std::lock_guard<std::mutex> hold(s.delayLock); out->shownAfterMs = s.shownMs; out->firstAfterMs = s.firstMs; out->readyAfterMs = s.readyMs; }
 }
 unsigned PresentTimes(double* times, unsigned char* generated, unsigned capacity)

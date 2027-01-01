@@ -8,8 +8,9 @@
 //                     8 vectors that are exactly zero outside first person take the camera's motion (here, MvFill)
 //   F4RHI_MVDEBUG=<n> / Scroll Lock: the debug views of mv_debug.inl
 
-static unsigned MvEnv() { char e[16]; return GetEnvironmentVariableA("F4RHI_MV", e, sizeof e) ? (unsigned)strtoul(e, nullptr, 0) & 0xfu : 0; }
-static std::atomic<unsigned> g_mvFlags{ MvEnv() };
+static unsigned MvEnv() { char e[16]; return f4opt::Env("F4RHI_MV", e, sizeof e) ? (unsigned)strtoul(e, nullptr, 0) & 0xfu : 0; }
+static std::atomic<unsigned> g_mvFlags{ 0 };
+static void MvTick() { static UINT n = 0; if (n++ % 30) return; const unsigned v = MvEnv(); if (v == g_mvFlags.load(std::memory_order_relaxed)) return; g_mvFlags.store(v, std::memory_order_relaxed); Log("motion of leaves, grass and what the game leaves out (F4RHI_MV): %u", v); }   // once a frame; read again while the game runs
 // Asked by the game's patched functions (include/f4rhi_mv.h), once each: a plain read.
 extern "C" __declspec(dllexport) unsigned int __cdecl F4RHI_MvFlags(void) { return g_mvFlags.load(std::memory_order_relaxed) & 7u; }
 

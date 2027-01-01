@@ -105,6 +105,7 @@ All read through `f4opt::Env` (directly or by `EnvIs`).
 | `F4RHI_LIGHTFILL` | 3 | 2 |
 | `F4RHI_LIGHTFILL_SCALE` | 0.25 | 0.5 |
 | `F4RHI_LIGHTSHADOWS_SHADE` | 64 | 40 |
+| `F4RHI_CHARLIGHT` | not set (the game's switch is left alone) | 0 (menu: "NPC self-lighting"; 1 is the game's) |
 | `F4RHI_PIPBOYLIGHT_MODE` | 0 | 1 (shadows) |
 | `F4RHI_REFLEX` | 0 | 1 |
 | `F4RHI_WAVES` | 0 | 1 |
@@ -137,7 +138,7 @@ sliders.
 Also off and in neither list: `F4RHI_DLSS_RR_FIREFLY`, `F4RHI_DLSS_RR_KNEE`, `F4RHI_DLSS_RR_DUMP`,
 `F4RHI_RTREFLECT_STEADY`, `F4RHI_RTREFLECT_SOFTGATE`.
 
-`PlayOptions` has 33 entries and `PlaySwitches` 23 (the store's `seeded` array holds 32).
+`PlayOptions` has 34 entries and `PlaySwitches` 23 (the store's `seeded` array holds 32).
 
 On without being in either list, because the code's own default is on: `F4RHI_SCENEEARLY`, `F4RHI_SCENEDEFER`, `F4RHI_FEEDLATE`, `F4RHI_SCENEHOLD`,
 `F4RHI_SKINFEED`, `F4RHI_GODRAYS_JITTER`, `F4RHI_GODRAYS_KEEP` (16), `F4RHI_GODRAYS_LONE`, `F4RHI_GODRAYS_EDGES`, `F4RHI_DITHER`, `F4RHI_READMS` (1),

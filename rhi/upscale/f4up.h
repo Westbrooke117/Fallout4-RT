@@ -44,7 +44,7 @@ private:
     UINT inc_ = 0, set_ = 0;
     Kind kind_ = kDlss; bool ready_ = false, made_ = false, hdrSignal_ = false;
     f4dlss::FeatureKey key_ = {};
-    void* context_ = nullptr;
+    void* context_ = nullptr; unsigned long long fsrVersion_ = 0;   // F4RHI_FSR_VERSION: the version asked for (0: AMD's library picks)
     unsigned long long vram_ = 0; float sharpness_ = 0;
     char why_[200] = "not initialised", name_[64] = "";
     LogFn log_ = nullptr;

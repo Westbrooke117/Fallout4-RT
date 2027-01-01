@@ -50,6 +50,7 @@ Both licences allow passing these files on unchanged, with the maker's copyright
 |---|---|---|
 | `F4RHI_UPSCALER` | `dlss`, `fsr`, `xess` | `dlss` |
 | `F4RHI_UPSCALER_SHARPEN` | 0 to 1: FSR's own sharpening pass | 0 |
+| `F4RHI_FSR_VERSION` | Start of a version number, such as `3.1`: that FSR version instead of the newest one the card can run. On an RX 7800 XT (2560 x 1440, quality) FSR 3.1.6 takes 0.6 ms and FSR 4.1.2 takes 2.3 ms | not set (newest) |
 | `F4RHI_UPSCALER_CHECK` | 1: the maker's checks of its inputs, in the log | 0 |
 | `F4RHI_UPSCALER_TEST` | `nodlss`: as if DLSS could not run; `intel`: that, and as if the card were Intel's. For trying the fallback on an NVIDIA card | unset |
 

@@ -1,6 +1,6 @@
 # f4rhi 1.4: release notes
 
-30 December 2026; 1.4.4: 31 December 2026. For what the project is and how to build it, see [`README.md`](../../README.md). The notes of the versions before:
+30 December 2026; 1.4.4: 31 December 2026; 1.4.5: 1 January 2027. For what the project is and how to build it, see [`README.md`](../../README.md). The notes of the versions before:
 [1.3](RELEASE_NOTES_1.3.md), [1.2](RELEASE_NOTES_1.2.md), [1.0](RELEASE_NOTES_1.0.md). [`CHANGES.md`](../port/CHANGES.md) describes every
 change in detail (section 1.6: what 1.4 added).
 
@@ -9,6 +9,66 @@ only, like the versions before: no game file, no executable, no third-party SDK 
 
 In short: 1.4 is the first version made for AMD cards as well. It adds AMD's Ray Regeneration, repairs the crash with sun shafts, repairs seven
 animation bugs of the original game, and takes in four of StarMrGamer's pull requests. Everything 1.3 brought is in it; the list is [below](#what-13-brought).
+
+## New in 1.4.5
+
+### Input latency
+
+Mouse and gamepad input is now read immediately before a frame is drawn. Before, it was read ahead of the wait for the next frame, so that wait was added to every movement. The gain is largest with frame generation. It is built in and always active, also after an update from 1.4.4.
+
+| From reading the input to the start of drawing | 1.4.4 | 1.4.5 |
+|---|---|---|
+| Mouse | 13.4 ms | 0.6 ms |
+| Gamepad | 5.0 ms | 0.6 ms |
+| Mouse, 2x frame generation | about 20 ms (calculated) | 0.7 ms |
+
+The frame rate is unchanged.
+
+### Fixes
+
+| Issue | Result in 1.4.5 | Confidence |
+|---|---|---|
+| High input latency, mainly with frame generation | See the table above | **High.** Cause found in the game's code, measured, and confirmed in play on an RTX 5090 |
+| Crash when the character creator opens ([issue 36](https://github.com/theSchizz92/Fallout4-RT/issues/36)) | A face texture in an unexpected format, for example from a mod, no longer stops the graphics device | **High for this cause.** Reproduced, fixed, and checked in the game with such a texture. Confirmation from an affected player is pending |
+| Bright dots in dark rooms on surfaces that just came into view, without Ray Reconstruction ([issue 37](https://github.com/theSchizz92/Fallout4-RT/issues/37)) | In the first frames the error of the bounced light is halved and its grain is down by 74 %. At most 0.03 ms a frame | **High in our test rooms.** Not yet confirmed on the Radeon card it was reported from |
+| Distant trees and buildings cast no sun shadow | The distance was measured incorrectly and most of them were left out. Corrected, and the distance is now adjustable | **High for the cause.** Checked in one outdoor area |
+| The flashlight lit the whole room | Light beside the beam reduced from 82 to 26 on a scale of 255 (19 with the light off) | **High** |
+| Characters appear to glow in dark rooms | The game's extra light on characters is off by default. Contributed by Westbrooke117 | **High** |
+| Soft image with DLSS, FSR and XeSS | Fine detail up 45 % standing still (DLSS Balanced), for 0.07 ms a frame | **Improved, not fully resolved.** Foliage still loses some detail while you move |
+| Uneven frame generation after a long frame | Even again after 0.7 s instead of 2.6 s | **High** |
+
+### Performance
+
+| Change | Result | Confidence |
+|---|---|---|
+| Faster light filter, used on all Radeon and Intel cards, and on GeForce with Ray Reconstruction off. Contributed by StarMrGamer | 1.57 to 0.87 ms (-45 %); whole frame 7.32 to 6.55 ms (-11 %) | **High on GeForce.** On Radeon, the contributor measured 5 to 6 % shorter frames from one of the two parts (RX 7800 XT) |
+| No sun shadow rays in interiors without sun. Contributed by StarMrGamer | With the faster filter, all ray tracing passes in the Dugout Inn: 3.48 to 2.32 ms (-33 %) | **High** |
+
+### New options (F10)
+
+| Option | Default | Cost per frame |
+|---|---|---|
+| DLSS mode, upscaler, Ray Reconstruction and frame generation change without a restart | - | None. The switch itself takes 0.04 to 0.2 s (about 2 s the first time if the game was started with DLSS off) |
+| Texture sharpness | 100 % | 0.05 ms |
+| Sharpening, stronger in motion | 50 % | 0.06 ms |
+| Distant shadows: off, 350 m, 700 m, 1400 m, maximum | 350 m | 0.04 ms (maximum: 0.13 ms and 89 MB of video memory) |
+| Flashlight size: 25 to 250 % | 100 % | No measurable change |
+| NPC self-lighting | Off | None |
+
+All figures without a card's name: RTX 5090, 3840 x 2160. Light filter and interiors with FSR Quality, input latency and distant shadows with DLSS Quality.
+
+**Not tested by us:** this version has not been played on a Radeon or Intel card. We tested their settings (FSR, our own light filter, no Reflex) in the game on an RTX 5090; input latency was 0.6 ms there as well.
+
+### For advanced users
+
+Two switches for `f4rhi.ini`, both contributed by StarMrGamer and off by default:
+
+- `F4RHI_GI_CHECKER=1` traces half the rays for bounced light. The trace at Faneuil Hall: 0.43 to 0.32 ms, with slightly more change from frame to frame.
+- `F4RHI_FSR_VERSION=3.1` selects an older, lighter version of FSR.
+
+For troubleshooting only: `F4RHI_FRESH=0` restores the input handling of 1.4.4, `F4RHI_GI_YOUNG=0` the light filter's first frames.
+
+The shader scan for developers (`devtools/psoscan`) now also runs on file systems that distinguish upper and lower case (Linux). This has not been tested on Linux yet.
 
 ## New in 1.4.4
 
@@ -249,7 +309,7 @@ If you build it yourself: as the README says under "Build" and "Install what you
 
 1. Build `f4rhi.dll` again and copy it over the old one. The shader package, the grass file and your `f4rhi.ini` stay.
 2. Build `Fallout4.exe` again too if you want the "Less waiting on the processor" part. Everything else works with the executable you have.
-3. The first line of `f4rhi.log` then says 1.4.4.
+3. The first line of `f4rhi.log` then says 1.4.5.
 4. For a first run without stutter make the list of shader combinations once: `python -I devtools\pso_scan.py auto "<game>\Data" "<game>\f4rhi_pso_plan.bin"`.
 
 ### Coming from 1.2
@@ -279,14 +339,14 @@ You need a Radeon RX 9000 card. With the download, begin at step 3. If you build
 1. Build the module with the SDK: `rhi\build.ps1 -Fsr <SDK>\Kits\FidelityFX`, with your other folders as before.
 2. Copy three more files from `rhi\out` to the game folder: `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`,
    `amd_fidelityfx_denoiser_dx12.dll`.
-3. In the game press F10. On the page "Performance" set Upscaler to AMD FSR and start the game again.
+3. In the game press F10. On the page "Performance" set Upscaler to AMD FSR.
 4. On the same page set Ray Regeneration to Without lamps. It changes at once.
 
 If the row is missing, look for the line `denoisers for this card` in `f4rhi.log`: it says why.
 
 ## The options window
 
-**Opening.** Settings > Display has three rows of ours below the game's own: "DLSS quality (restart)", "DLSS frame generation (restart)" and "Ray
+**Opening.** Settings > Display has three rows of ours below the game's own: "DLSS quality", "DLSS frame generation" and "Ray
 tracing options". The third always reads "Open": change it to either side, as you would change any other choice there, and the window opens.
 (The game's list has no buttons.) During play F10 opens the window too.
 
@@ -328,12 +388,14 @@ on an RTX 5090, where a whole frame takes 7 to 8 ms.
 | Ray-traced sun shadows (restart) | On | the game's own shadow maps cost more than the rays do |
 | - Soft sun shadows (restart) | On | softer with the distance from what casts them |
 | - Off-screen shadow distance | 10000 | how far away things outside the picture still cast shadows; 70 units are about a metre |
+| - Distant shadows | 350 m | Off / 350 m / 700 m / 1400 m / Maximum: how far away distant trees and buildings cast sun shadows; 0.04 to 0.13 ms |
 | Contact shadows (restart) | On | small shadows where things touch |
 | Indirect light (restart) | On | light that bounces into the shade |
 | - Bounced light strength | 2.3 | sunlight that comes back from sunlit walls and ground outdoors; 1 is the measured amount |
 | - Bounced light colour (%) | 55 | 100: true to the light, walls look redder and more orange; 0: the hues of the original game in the shade |
 | - Indoor light bounces | One | One / Many / Many, brighter; lifts dark interiors, 0.4 to 0.8 ms |
 | Ray-traced ambient occlusion (restart) | Off | darker corners; hard to see while Indirect light is on |
+| NPC self-lighting | **Off** | the game's extra light on characters, which can make them glow in dark rooms |
 
 ### Reflections
 
@@ -351,6 +413,7 @@ on an RTX 5090, where a whole frame takes 7 to 8 ms.
 | - Fill light brightness | 0.5 | the game's invisible helper lights; lower is darker |
 | - Lamp fitting shadow length | 40 | how far a lamp's own housing shades its light |
 | Pip-Boy light | Shadows | Game's own / Shadows / Flashlight; see "Known issues" |
+| - Flashlight size (%) | 100 | how wide the beam is, 25 to 250 |
 
 ### Air and water
 
@@ -369,13 +432,15 @@ on an RTX 5090, where a whole frame takes 7 to 8 ms.
 
 | Row | Default | |
 |---|---|---|
-| DLSS quality (restart) | Quality | Off / Quality / Balanced / Performance / Native. Called "Upscaler quality" when FSR or XeSS is chosen |
-| - Upscaler (restart) | DLSS | DLSS / FSR / XeSS; one that cannot run is replaced by one that can |
-| - Ray Reconstruction (restart) | On | NVIDIA's denoiser for the ray-traced light; needs DLSS. Only on cards that run it |
+| DLSS quality | Quality | Off / Quality / Balanced / Performance / Native. Called "Upscaler quality" when FSR or XeSS is chosen |
+| - Upscaler | DLSS | DLSS / FSR / XeSS; one that cannot run is replaced by one that can |
+| - Ray Reconstruction | On | NVIDIA's denoiser for the ray-traced light; needs DLSS. Only on cards that run it |
 | - Ray Regeneration | **Off** | new in 1.4: AMD's denoiser. Off / Without lamps / All. Only on cards that run it (Radeon RX 9000) |
 | - True colours in shade (%) | 60 | keeps yellow yellow and red from going deep where light is bounced; lower is more vivid |
 | - Upscale before effects | **Off** | steadier picture, darker dark rooms, 0.1 to 0.4 ms; see the [notes of 1.3](RELEASE_NOTES_1.3.md#upscale-before-effects) |
-| DLSS frame generation (restart) | Off | Off / 2x; needs `nvngx_dlssg.dll` beside the others. More pictures shown, about 10 ms more delay |
+| - Texture sharpness (%) | 100 | detail in textures while an upscaler is on; 0.05 ms |
+| - Sharpening (%) | 50 | sharpens the finished picture, more in motion; 0.06 ms |
+| DLSS frame generation | Off | Off / 2x; needs `nvngx_dlssg.dll` beside the others. More pictures shown, about 10 ms more delay |
 | Frame rate cap | Off | |
 | NVIDIA Reflex (restart) | On | Off / On / On + Boost |
 | Frame counter | Off | |
@@ -404,6 +469,7 @@ variable only.
 
 | Version | | What changed |
 |---|---|---|
+| 1.4.5 | 1 January 2027 | input latency reduced from 13.4 to 0.6 ms for the mouse; crash at the character creator with a changed face texture; fewer bright dots in dark rooms and a 45 % faster light filter without Ray Reconstruction; DLSS mode, upscaler, Ray Reconstruction and frame generation change without a restart; sharper image with an upscaler; adjustable distance for distant shadows; flashlight size; no sun shadow rays in interiors without sun; NPC self-lighting off by default |
 | 1.4.4 | 31 December 2026 | metal weapons are no longer too white; no longer held to 60 frames a second; a button builds the grass file; no jerk on door sills; Ray Regeneration without dots; a "device lost" repaired; the setup opens although Steam lists a missing drive |
 | 1.4.3 | 30 December 2026 | works with the script extender (F4SE) and High FPS Physics Fix; the setup says when the shader file is from another version of the game |
 | 1.4.2 | 30 December 2026 | the setup works from every drive |
@@ -420,6 +486,8 @@ A log without a number in its first line is from before 1.4.
 
 New in 1.4:
 
+- **1.4.5 has not been played on a Radeon or Intel card.** The faster light filter and the lower input latency were measured on an RTX 5090.
+- **Foliage still loses some detail in motion** with an upscaler, less than before 1.4.5.
 - **Ray Regeneration is a first version** ("New in 1.4" says what is known). With "All", lamp light may pulse.
 - **The seven animation repairs** have not been tried by a player yet.
 - **Metal reflections without Ray Reconstruction** no longer speckle, but they are not as still as with it.

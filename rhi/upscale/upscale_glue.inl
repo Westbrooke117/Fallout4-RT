@@ -6,13 +6,15 @@
 #ifndef UP_GLUE_RUN
 static f4up::Upscaler g_up; static f4up::Camera g_upCamera;
 static int g_upKind = -1;   // f4up::Kind: what was asked for, and after UpscalerStart what is used
-static int UpKind() { if (g_upKind < 0) g_upKind = EnvIs("F4RHI_UPSCALER", "fsr") ? f4up::kFsr : EnvIs("F4RHI_UPSCALER", "xess") ? f4up::kXess : f4up::kDlss; return g_upKind; }
+static int g_upAsked = -1;  // what was asked for when UpscalerStart ran last (-1: it has not)
+static int UpAskedNow() { return EnvIs("F4RHI_UPSCALER", "fsr") ? f4up::kFsr : EnvIs("F4RHI_UPSCALER", "xess") ? f4up::kXess : f4up::kDlss; }
+static int UpKind() { if (g_upKind < 0) g_upKind = UpAskedNow(); return g_upKind; }
 #else
 static int FgAsked();
-// Which upscaler this run uses. The one asked for; when it cannot run here, DLSS; when that cannot either (any card but NVIDIA's), Intel's on an Intel card and AMD's elsewhere, then the other.
+// Which upscaler this run uses, at the start and when another one is chosen while the game runs (UpscalerLive; what the one before held has then been let go). The one asked for; when it cannot run here, DLSS; when that cannot either (any card but NVIDIA's), Intel's on an Intel card and AMD's elsewhere, then the other.
 static void UpscalerStart(ID3D11Device* device, UINT width, UINT height)
 {
-    const bool off = EnvIs("F4RHI_DLSS", "0"); const int asked = UpKind(); static const char* const names[] = { "DLSS", "FSR", "XeSS" };
+    const bool off = EnvIs("F4RHI_DLSS", "0"); const int asked = g_upAsked = UpKind(); static const char* const names[] = { "DLSS", "FSR", "XeSS" };
     auto use = [&](int kind) -> bool { if (g_up.Init(g.device12.Get(), (f4up::Kind)kind, [](const char* line) { Log("%s", line); })) { g_upKind = kind; return true; } Log("upscaler: %s cannot be used: %s", names[kind], g_up.Why()); return false; };
     if (asked && !off && !use(asked)) g_upKind = f4up::kDlss;
     if (!g_upKind || FgAsked()) ProbeDlss(device, width, height);   // (NGX: frame generation needs it whoever upscales)

@@ -70,12 +70,12 @@ struct PlayValue { const char* name; const char* value; };
 inline const PlayValue* PlayOptions(int* count)
 {
     static const PlayValue k[] = {
-        { "F4RHI_DLSS", "quality" }, { "F4RHI_DLSS_RR", "1" }, { "F4RHI_HDR", "1" },
+        { "F4RHI_DLSS", "quality" }, { "F4RHI_DLSS_RR", "1" }, { "F4RHI_HDR", "1" }, { "F4RHI_TEX_DETAIL", "100" }, { "F4RHI_SHARPEN", "50" },
         { "F4RHI_SHADOWS", "1" }, { "F4RHI_SOFTSHADOWS", "1" }, { "F4RHI_SUNCASCADES", "95" }, { "F4RHI_CASTERS", "1" }, { "F4RHI_CONTACTSHADOWS", "1" },   // (F4RHI_CASTER_RANGE stays at the code's 10000: a longer range is a choice for f4rhi.ini)
         { "F4RHI_GI", "1" }, { "F4RHI_GI_SUNSCALE", "2.3" }, { "F4RHI_GI_COLOUR", "55" }, { "F4RHI_GODRAYS", "1" }, { "F4RHI_GODRAYS_SCALE", "20" }, { "F4RHI_GGX", "1" },   // (F4RHI_RTREFLECT stays at the code's 0: reflections are a choice in the Display menu, Off / On / Lite)
-        { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" },
+        { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" }, { "F4RHI_CHARLIGHT", "0" },
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
-        { "F4RHI_REFLEX", "1" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.04" }, { "F4RHI_AIR", "0.25" }, { "F4RHI_AIR_WARM", "0.5" },
+        { "F4RHI_REFLEX", "1" }, { "F4RHI_FRESH", "3" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.04" }, { "F4RHI_AIR", "0.25" }, { "F4RHI_AIR_WARM", "0.5" },
         { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" },
         { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "1" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
@@ -118,11 +118,11 @@ struct MenuPlace { const char* name; const char* under; };
 inline const MenuPlace* MenuOrder(int* count)
 {
     static const MenuPlace k[] = {
-        { "F4RHI_DLSS", "" }, { "F4RHI_UPSCALER", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR_HUE", "F4RHI_DLSS_RR" }, { "F4RHI_RAYREGEN", "F4RHI_DLSS" }, { "F4RHI_DLSS_HDR", "F4RHI_DLSS" },
+        { "F4RHI_DLSS", "" }, { "F4RHI_UPSCALER", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR_HUE", "F4RHI_DLSS_RR" }, { "F4RHI_RAYREGEN", "F4RHI_DLSS" }, { "F4RHI_DLSS_HDR", "F4RHI_DLSS" }, { "F4RHI_TEX_DETAIL", "F4RHI_DLSS" }, { "F4RHI_SHARPEN", "F4RHI_DLSS" },
         { "F4RHI_FG", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_REFLEX", "" }, { "F4RHI_COUNTER", "" },
-        { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" },
-        { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" },
-        { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
+        { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" }, { "F4RHI_LODCASTERS_RANGE", "F4RHI_SHADOWS" },
+        { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" }, { "F4RHI_CHARLIGHT", "" },
+        { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_WIDTH", "F4RHI_PIPBOYLIGHT_MODE" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
         { "F4RHI_AO", "" },
         { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" },
         { "F4RHI_FOV_FIRST", "" }, { "F4RHI_FOV_THIRD", "" }, { "F4RHI_FOV_HANDS", "" }, { "F4RHI_CLASSIC", "" },
@@ -138,13 +138,15 @@ struct Table
 {
     enum { MAX = 96, SWITCHES = 64 }; Option o[MAX]; int count; SRWLOCK lock; char path[MAX_PATH]; bool fileRead; bool dirty = false; bool defaults = false; bool seeded[SWITCHES] = {}; char extra[2048];   // defaults: StartDefaults ran (the play values are in effect); seeded: which of PlaySwitches it put into the environment   // dirty: a change waits for Flush   // extra: lines of the file that are not ours to interpret, kept on save
     Table() : o{
-        F4OPT("F4RHI_DLSS", "DLSS", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|quality|balanced|performance|dlaa", "Off|Quality|Balanced|Performance|DLAA (native)", "0", "NVIDIA DLSS super resolution in place of the game's anti-aliasing, and the resolution the world is rendered at."),
-        F4OPT("F4RHI_UPSCALER", "Upscaler", "Upscaling", CHOICE, RESTART, 0, 0, 0, "dlss|fsr|xess", "NVIDIA DLSS|AMD FSR|Intel XeSS", "dlss", "Whose upscaler is used, in the mode the DLSS row names. FSR and XeSS run on cards of every maker; Ray Reconstruction needs DLSS. One that cannot run here is replaced by one that can."),
-        F4OPT("F4RHI_DLSS_RR", "Ray Reconstruction", "Upscaling", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "NVIDIA's network cleans up the ray-traced light, in place of our own filters. Needs DLSS."),
+        F4OPT("F4RHI_DLSS", "DLSS", "Upscaling", CHOICE, LIVE, 0, 0, 0, "0|quality|balanced|performance|dlaa", "Off|Quality|Balanced|Performance|DLAA (native)", "0", "NVIDIA DLSS super resolution in place of the game's anti-aliasing, and the resolution the world is rendered at."),
+        F4OPT("F4RHI_UPSCALER", "Upscaler", "Upscaling", CHOICE, LIVE, 0, 0, 0, "dlss|fsr|xess", "NVIDIA DLSS|AMD FSR|Intel XeSS", "dlss", "The upscaler to use, in the mode set in the DLSS row. FSR and XeSS run on all supported graphics cards; Ray Reconstruction requires DLSS. An upscaler this card does not support is replaced by one it does."),
+        F4OPT("F4RHI_DLSS_RR", "Ray Reconstruction", "Upscaling", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "NVIDIA's neural network removes noise from the ray-traced light, in place of the built-in filters. Requires DLSS."),
         F4OPT("F4RHI_DLSS_RR_HUE", "True colours in shade (%)", "Upscaling", SLIDER, LIVE, 0, 100, 5, "", "", "60", "How closely light bounced into the shade keeps the colour of the surface it falls on. Lower is more vivid: yellows turn orange and reds go deep. Needs Ray Reconstruction."),
         F4OPT("F4RHI_RAYREGEN", "Ray Regeneration", "Upscaling", CHOICE, LIVE, 0, 0, 0, "0|nolamps|1", "Off|Without lamps|All", "0", "AMD's network cleans up the ray-traced light, in place of our own filters: sun shadows, bounced light and reflections, and the lamps, which cost the most. Needs a Radeon RX 9000."),
         F4OPT("F4RHI_DLSS_HDR", "Upscale before effects", "Upscaling", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The upscaler works on the scene's own light, before bloom, tone map and depth of field. A steadier picture, smoother skies and true black in dark rooms, which look darker for it. Needs DLSS."),
-        F4OPT("F4RHI_HDR", "HDR output", "Display", CHOICE, RESTART, 0, 0, 0, "0|1|scrgb", "Off|HDR10|scRGB", "0", "The picture in HDR while HDR is on in Windows for this display. Off: the normal picture, HDR in Windows or not. With HDR off in Windows this row changes nothing."),
+        F4OPT("F4RHI_TEX_DETAIL", "Texture sharpness (%)", "Upscaling", SLIDER, LIVE, 0, 100, 10, "", "", "0", "How much detail textures keep while an upscaler is used. 100 is the amount NVIDIA recommends for DLSS. Lower it if fine patterns shimmer while you move."),
+        F4OPT("F4RHI_SHARPEN", "Sharpening (%)", "Upscaling", SLIDER, LIVE, 0, 100, 5, "", "", "0", "Sharpens the finished picture after upscaling, more so in motion, without outlines around hard edges. Menus and the HUD are left as they are. 0 is off."),
+        F4OPT("F4RHI_HDR", "HDR output", "Display", CHOICE, RESTART, 0, 0, 0, "0|1|scrgb", "Off|HDR10|scRGB", "0", "HDR output while HDR is enabled for this display in Windows. Without HDR in Windows this setting has no effect."),
         F4OPT("F4RHI_HDR_PAPERWHITE", "HDR paper white (nits)", "Display", SLIDER, RESTART, 40, 1000, 10, "", "", "200", "Brightness of white in the scene under HDR."),
         F4OPT("F4RHI_HDR_PEAK", "HDR peak (nits, 0 = as the display reports)", "Display", SLIDER, RESTART, 0, 10000, 50, "", "", "0", "Brightest value sent to the display under HDR."),
         F4OPT("F4RHI_HDR_COLOUR", "HDR colour match (%)", "Display", SLIDER, LIVE, 0, 100, 5, "", "", "100", "How far bright colours under HDR keep the hue and strength they have without it. At 0 bright yellows lean to orange and bright reds are deeper."),
@@ -157,6 +159,7 @@ struct Table
         F4OPT("F4RHI_GI_INDOORS", "Indoor light bounces", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "One|Many|Many, brighter", "0", "Inside buildings light bounces on from surface to surface. Needs indirect light."),
         F4OPT("F4RHI_GI_SUNSCALE", "Bounced light strength", "Ray tracing", SLIDER, LIVE, 0, 4, 0.1, "", "", "1", "How much sunlight comes back from sunlit walls and ground into the shade outdoors. 1 is the measured amount. Needs indirect light."),
         F4OPT("F4RHI_GI_COLOUR", "Bounced light colour (%)", "Ray tracing", SLIDER, LIVE, 0, 100, 5, "", "", "50", "Colour of light bounced into the shade. High: true to life, walls look redder and more orange. Low: the hues of the original game, just as bright."),
+        F4OPT("F4RHI_CHARLIGHT", "NPC self-lighting", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "1", "The game gives characters a little light of their own, which can make them glow in dark rooms. Off: they are lit like everything else."),
         F4OPT("F4RHI_AO", "Ambient occlusion (ray-traced)", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Darker corners and creases, traced with short rays. Hard to see while Indirect light is on."),
         F4OPT("F4RHI_CONTACTSHADOWS", "Contact shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Small shadows where things touch each other, for the sun and the lamps."),
         F4OPT("F4RHI_GODRAYS", "God rays", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Shafts of sunlight between buildings and trees, traced with rays."),
@@ -171,12 +174,15 @@ struct Table
         F4OPT("F4RHI_GGX", "GGX lighting", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|Comparison (numpad + steps through the sets)", "0", "Replacement light shaders with GGX highlights. 2 is a developer comparison mode and is not offered in menus."),
         F4OPT("F4RHI_CASTERS", "Shadow caster feed", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Objects outside the view still cast ray-traced shadows."),
         F4OPT("F4RHI_CASTER_RANGE", "Caster range (units)", "Ray tracing", SLIDER, LIVE, 1000, 40000, 500, "", "", "10000", "How far away things outside the picture still cast shadows into it. 70 units are about a metre."),
+        F4OPT("F4RHI_LODCASTERS_RANGE", "Distant shadows", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|24000|48000|96000|300000", "Off|350 m|700 m|1400 m|Maximum", "24000", "How far away the distant trees and buildings cast sun shadows. These are the simplified ones the game shows beyond the area it has loaded. A new setting takes a few seconds to appear."),
         F4OPT("F4RHI_PLAYERSHADOW", "First-person body shadow", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The player's body casts a shadow in first person."),
         F4OPT("F4RHI_PIPBOYLIGHT_MODE", "Pip-Boy light", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Game's own|Shadows|Flashlight", "0", "The Pip-Boy light (and a helmet's lamp) casts ray-traced shadows, or shines ahead as a flashlight. Needs lamp shadows."),
-        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "DLSS Frame Generation creates additional frames between the rendered ones for smoother motion. It adds some input latency. Requires a GeForce RTX 40 series card or newer. Use it together with Reflex."),
-        F4OPT("F4RHI_REFLEX", "Reflex", "Latency", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|On + boost", "0", "Shortens the time between your hand and the picture."),
+        F4OPT("F4RHI_PIPBOYLIGHT_WIDTH", "Flashlight size (%)", "Ray tracing", SLIDER, LIVE, 25, 250, 5, "", "", "100", "How wide the flashlight's circle of light is. 200 is twice as wide as 100. It also changes the headlamp of power armor. Needs Pip-Boy light set to Flashlight."),
+        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, LIVE, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "DLSS Frame Generation creates additional frames between the rendered ones for smoother motion. It adds some input latency. Requires a GeForce RTX 40 series card or newer. Use it together with Reflex."),
+        F4OPT("F4RHI_REFLEX", "Reflex", "Latency", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|On + boost", "0", "Reduces the delay between your input and the picture. Requires a GeForce card. Recommended with frame generation."),
+        F4OPT("F4RHI_FRESH", "Reduced input lag", "Latency", CHOICE, LIVE, 0, 0, 0, "0|3", "Off|On", "0", "Reads the mouse and the gamepad just before a frame is drawn instead of one frame earlier. The effect is largest with frame generation."),
         F4OPT("F4RHI_REFLEXFPS", "Reflex frame cap (0 = none)", "Latency", SLIDER, RESTART, 0, 1000, 1, "", "", "", "Frames a second held by Reflex. Not set: just under the display's refresh rate."),
-        F4OPT("F4RHI_FPSCAP", "Frame cap (0 = none)", "Latency", SLIDER, LIVE, 0, 1000, 1, "", "", "0", "The most frames a second the game may draw."),
+        F4OPT("F4RHI_FPSCAP", "Frame cap (0 = none)", "Latency", SLIDER, LIVE, 0, 1000, 1, "", "", "0", "The highest number of frames per second the game renders. 0: no limit."),
         F4OPT("F4RHI_SMOOTH", "Smooth streaming", "Smoothness", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Scene and acceleration-structure work off the main thread or inside a time budget."),
         F4OPT("F4RHI_RELEASEMS", "Release budget (ms a frame)", "Smoothness", SLIDER, RESTART, 0, 20, 0.5, "", "", "0", "Freed resources are released a little each frame."),
         F4OPT("F4RHI_PLACED", "Pooled video memory", "Smoothness", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|First form|Pool", "0", "Textures and buffers placed in shared heaps."),
@@ -202,12 +208,13 @@ struct Table
         F4OPT("F4RHI_PIPBOYSCALE", "Pip-Boy keeps the render scale", "Screens", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Off|Pip-Boy|All such screens", "0", "The world behind the Pip-Boy stays at the size DLSS renders it, so the frame rate does not drop when it opens."),
         F4OPT("F4RHI_POSTSCALE", "Effects after DLSS at full size", "Screens", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Effects drawn after DLSS (VATS and others) fill the whole screen."),
         F4OPT("F4RHI_FLARESCALE", "Sun glare follows the render scale", "Screens", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The sun's glare stays hidden behind buildings while DLSS is on."),
-        F4OPT("F4RHI_COUNTER", "Frame counter", "Display", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Frames a second, the time of a frame and its curve over the last frames, in the top left corner of the picture."),
+        F4OPT("F4RHI_COUNTER", "Frame counter", "Display", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Shows frames per second, the frame time and its recent history in the top left corner."),
     }, count(0), lock(SRWLOCK_INIT), fileRead(false)
     {
         while (count < MAX && o[count].name) ++count;
         // Not offered in menus (decided 2026-12-25); still in the store, the file and the environment, for tests:
         if (Option* p = Find("F4RHI_PLAYERSHADOW")) p->offer = "";   // the body shadow in first person: withdrawn after play
+        if (Option* p = Find("F4RHI_FRESH")) p->offer = "";          // low input latency: always on, nothing speaks for turning it off (decided 2026-12-31)
         if (Option* p = Find("F4RHI_CLASSIC_BOUNCES")) p->offer = "";   // further bounces in opened buildings: hardly to be seen; for tests
         if (Option* p = Find("F4RHI_FG")) p->offer = "0|2";          // more pictures than 2x would hold the renderer to a third or a quarter of the display's rate
         if (Option* p = Find("F4RHI_HDR")) p->offer = "0|1";         // scRGB shows the same picture (hdr/hdr_out.inl); for tests and capture tools

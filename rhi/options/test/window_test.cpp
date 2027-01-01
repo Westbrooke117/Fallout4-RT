@@ -31,13 +31,13 @@ int main()
     // a row whose need is not met does not move
     word("press 0 26"); word("press 0 d"); CHECK(is("F4RHI_SHADOWS", "0")); word("press 0 28"); word("press 0 25"); CHECK(is("F4RHI_SOFTSHADOWS", "1")); word("press 0 26"); word("press 0 d"); CHECK(is("F4RHI_SHADOWS", "1"));
     // the controller: page on, a choice, page back
-    word("page 4"); word("row 7"); word("press 2 8"); CHECK(is("F4RHI_FPSCAP", "60")); word("press 2 4"); CHECK(is("F4RHI_FPSCAP", "0")); word("press 2 100"); word("press 2 200");
+    word("page 4"); word("row 9"); word("press 2 8"); CHECK(is("F4RHI_FPSCAP", "60")); word("press 2 4"); CHECK(is("F4RHI_FPSCAP", "0")); word("press 2 100"); word("press 2 200");
     // reset: asks once, then does it
     word("row 0"); word("press 0 27"); CHECK(is("F4RHI_DLSS", "balanced")); word("press 0 52"); CHECK(is("F4RHI_DLSS", "balanced")); word("press 0 52"); CHECK(is("F4RHI_DLSS", "quality"));
     // every page has room for its rows and can be drawn, at two sizes
     for (int size = 0; size < 2; ++size) for (int p = 0; p < 6; ++p) { char w[MAX_PATH + 32]; sprintf_s(w, "page %d", p); CHECK(word(w)); if (p == 4) word("row 4");   /* Ray Regeneration: the longest text of that page */ strcpy_s(file, room, ""); sprintf_s(w, "picture %swindow_%d%s.bmp %d %d", path, p, size ? "_small" : "", size ? 1920 : 3840, size ? 1080 : 2160); CHECK(word(w)); }
     // each kind of card (cards.inl; the answers made up): only the rows it can use. The frame rate cap is a fixed number of rows after the last of the upscaling
-    struct Kind { const char* words; int cap, rays; const char* picture; } const kinds[] = { { "card nvidia yes", 6, 2, "nvidia_rtx" }, { "card nvidia missing", 6, 2, "nvidia_missing" }, { "card nvidia no", 4, -1, "nvidia_gtx" }, { "card amd yes", 5, -1, "amd_rx9000" }, { "card amd missing", 5, -1, "amd_missing" }, { "card amd no", 4, -1, "amd_older" }, { "card intel", 4, -1, "intel" }, { "card", 7, 2, "unknown" } };
+    struct Kind { const char* words; int cap, rays; const char* picture; } const kinds[] = { { "card nvidia yes", 8, 2, "nvidia_rtx" }, { "card nvidia missing", 8, 2, "nvidia_missing" }, { "card nvidia no", 6, -1, "nvidia_gtx" }, { "card amd yes", 7, -1, "amd_rx9000" }, { "card amd missing", 7, -1, "amd_missing" }, { "card amd no", 6, -1, "amd_older" }, { "card intel", 6, -1, "intel" }, { "card", 9, 2, "unknown" } };
     for (const Kind& k : kinds) {
         char w[MAX_PATH + 48]; CHECK(word(k.words)); CHECK(word("page 4")); sprintf_s(w, "row %d", k.cap); CHECK(word(w)); word("press 2 8"); if (!is("F4RHI_FPSCAP", "60")) { printf("  with \"%s\"\n", k.words); ++g_fail; } word("press 2 4"); CHECK(is("F4RHI_FPSCAP", "0"));
         // Ray Regeneration: the third row on a card that has it, nowhere otherwise

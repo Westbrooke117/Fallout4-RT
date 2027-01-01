@@ -2063,6 +2063,48 @@ static void S19h_UpdateSubresourceEveryKindWithBoxes(D dev, C ctx)
     }
 }
 
+// Copies that do not fit together: the game's character creator copies its face mask, whatever format the file on the player's disk has, into an 8-bit staging texture.
+// Direct3D 11 leaves such a copy out; passed on to Direct3D 12 it makes the whole command list invalid and the device is lost.
+static void S19k_CopiesThatDoNotFitAreLeftOut(D dev, C ctx)
+{
+    const UINT RW = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE; const DXGI_FORMAT f = DXGI_FORMAT_R8G8B8A8_UNORM, r8 = DXGI_FORMAT_R8_UNORM;
+    auto bytes = [](UINT n, UINT seed) { std::vector<unsigned char> v(n); for (UINT i = 0; i < n; ++i) v[i] = (unsigned char)(i * 7 + seed * 31 + (i >> 5)); return v; };
+    auto one = [&](UINT w, UINT h, UINT seed, D3D11_USAGE u) { auto v = bytes(w * h, seed); D3D11_SUBRESOURCE_DATA i = { v.data(), w, 0 }; return Tex2D(dev, w, h, r8, u == D3D11_USAGE_STAGING ? 0 : D3D11_BIND_SHADER_RESOURCE, 1, 1, &i, u, u == D3D11_USAGE_STAGING ? RW : 0); };
+    auto four = [&](UINT w, UINT h, UINT seed, UINT mips = 1) { MipData m; Chain(m, w, h, mips, 1, seed); return Tex2D(dev, w, h, f, D3D11_BIND_SHADER_RESOURCE, mips, 1, m.Finish()); };
+    const D3D11_BOX all = { 0, 0, 0, 64, 64, 1 };
+    {   // the game's own case: the same format
+        auto src = one(64, 64, 1, D3D11_USAGE_DEFAULT), st = one(64, 64, 2, D3D11_USAGE_STAGING); ctx->CopySubresourceRegion(st.Get(), 0, 0, 0, 0, src.Get(), 0, &all); CapRaw(dev, ctx, "8 bits into 8 bits", st.Get(), 0, 64, 64);
+    }
+    {   // the mask in other formats, into a staging texture and into one of the card's
+        auto src = four(64, 64, 3), bc1 = BcTex(dev, DXGI_FORMAT_BC1_UNORM, 64, 64, 1, 4), bc7 = BcTex(dev, DXGI_FORMAT_BC3_UNORM, 64, 64, 1, 5);
+        for (int k = 0; k < 3; ++k) {
+            ID3D11Texture2D* s = k == 0 ? src.Get() : k == 1 ? bc1.Get() : bc7.Get(); auto st = one(64, 64, 6 + k, D3D11_USAGE_STAGING), gpu = one(64, 64, 9 + k, D3D11_USAGE_DEFAULT);
+            ctx->CopySubresourceRegion(st.Get(), 0, 0, 0, 0, s, 0, &all); ctx->CopySubresourceRegion(gpu.Get(), 0, 0, 0, 0, s, 0, &all); ctx->CopyResource(gpu.Get(), s);
+            CapRaw(dev, ctx, Fmt("other format %d into 8-bit staging", k), st.Get(), 0, 64, 64); CapRaw(dev, ctx, Fmt("other format %d into 8 bits", k), gpu.Get(), 0, 64, 64);
+        }
+    }
+    {   // a box that reaches over the source's edge, one that reaches over the destination's, subresources that are not there, other sizes for a whole copy
+        auto src = four(32, 32, 20, 2), a = four(64, 64, 21), b = four(16, 16, 22), c = four(64, 64, 23), d = four(64, 64, 24), e = four(64, 64, 25); D3D11_BOX in = { 0, 0, 0, 32, 32, 1 };
+        ctx->CopySubresourceRegion(a.Get(), 0, 0, 0, 0, src.Get(), 0, &all); ctx->CopySubresourceRegion(b.Get(), 0, 0, 0, 0, src.Get(), 0, &in); ctx->CopySubresourceRegion(c.Get(), 0, 0, 0, 0, src.Get(), 5, nullptr);
+        ctx->CopySubresourceRegion(d.Get(), 3, 0, 0, 0, src.Get(), 0, nullptr); ctx->CopyResource(e.Get(), src.Get());
+        CapTex(dev, ctx, "box over the source's edge", a.Get()); CapTex(dev, ctx, "box over the destination's edge", b.Get()); CapTex(dev, ctx, "source level that is not there", c.Get()); CapTex(dev, ctx, "destination level that is not there", d.Get()); CapTex(dev, ctx, "whole copy of another size", e.Get());
+    }
+    {   // the same size and bits a texel, another family: allowed for a region in neither; same family: allowed
+        auto src = four(16, 16, 30); MipData m; m.Add(16, 16, 31); auto u32 = Tex2D(dev, 16, 16, DXGI_FORMAT_R32_UINT, D3D11_BIND_SHADER_RESOURCE, 1, 1, m.Finish()); MipData m2; m2.Add(16, 16, 32); auto ui = Tex2D(dev, 16, 16, DXGI_FORMAT_R8G8B8A8_UINT, D3D11_BIND_SHADER_RESOURCE, 1, 1, m2.Finish());
+        ctx->CopySubresourceRegion(u32.Get(), 0, 0, 0, 0, src.Get(), 0, nullptr); ctx->CopySubresourceRegion(ui.Get(), 0, 0, 0, 0, src.Get(), 0, nullptr);
+        CapRaw(dev, ctx, "another family of 32 bits", u32.Get(), 0, 64, 16); CapRaw(dev, ctx, "the same family", ui.Get(), 0, 64, 16);
+    }
+    {   // the same with boxes that reach over an edge at an offset (one that starts past it makes Direct3D 11 itself lose the device on an RTX 5090)
+        auto src = four(32, 32, 50), b = four(32, 32, 52); D3D11_BOX over = { 24, 24, 0, 40, 40, 1 }, in = { 0, 0, 0, 16, 16, 1 };
+        ctx->CopySubresourceRegion(b.Get(), 0, 2, 3, 0, src.Get(), 0, &over); ctx->CopySubresourceRegion(b.Get(), 0, 28, 20, 0, src.Get(), 0, &in);
+        CapTex(dev, ctx, "boxes over both edges", b.Get());
+        auto s = BcTex(dev, DXGI_FORMAT_BC1_UNORM, 32, 32, 1, 55), t = BcTex(dev, DXGI_FORMAT_BC1_UNORM, 16, 16, 1, 56); D3D11_BOX blocks = { 8, 8, 0, 32, 32, 1 }; ctx->CopySubresourceRegion(t.Get(), 0, 4, 8, 0, s.Get(), 0, &blocks); CapRaw(dev, ctx, "blocks over the destination's edge", t.Get(), 0, 32, 4);
+    }
+    {   // and the layer still draws and copies afterwards
+        auto src = four(16, 16, 40), dst = four(16, 16, 41); ctx->CopyResource(dst.Get(), src.Get()); CapTex(dev, ctx, "a copy after all that", dst.Get());
+    }
+}
+
 static void S19i_CopySubresourceRegionEveryKindWithBoxes(D dev, C ctx)
 {
     const DXGI_FORMAT f = DXGI_FORMAT_R8G8B8A8_UNORM; const UINT RW = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
@@ -3109,7 +3151,7 @@ static const Scenario kScenarios[] = {
     SC(S16_SecondThreadCreatesTextures),
     SC(S18a_GeometryShaderPointsToQuads), SC(S18b_Texture1DTargetAndViews), SC(S18c_DeferredContextsStateCarriedOrCleared), SC(S18d_DynamicSrvBufferNoOverwritePartial), SC(S18e_RenderToArraySlicesAndCubeFaces), SC(S18f_MsaaDepthResolveIntoSliceAndSampleLoad), SC(S18g_StencilOpsWithReadOnlyDepthSampled),
     SC(S19a_ClearUnorderedAccessViews), SC(S19b_OutputMergerUnorderedAccessViews), SC(S19c_IndirectDrawsAndDispatch), SC(S19d_AppendConsumeCounterAndCopyStructureCount), SC(S19e_PredicatedDraws), SC(S19f_OcclusionQueryAcrossFlush),
-    SC(S19g_SaveClearRestoreStateThroughGetters), SC(S19h_UpdateSubresourceEveryKindWithBoxes), SC(S19i_CopySubresourceRegionEveryKindWithBoxes), SC(S19j_StagingMapReadWriteAndDoNotWait),
+    SC(S19g_SaveClearRestoreStateThroughGetters), SC(S19h_UpdateSubresourceEveryKindWithBoxes), SC(S19i_CopySubresourceRegionEveryKindWithBoxes), SC(S19k_CopiesThatDoNotFitAreLeftOut), SC(S19j_StagingMapReadWriteAndDoNotWait),
     SC(S20a_GeoPacketsMatchCalls), SC(S20b_GeoPacketsSkinnedDynamicNonIndexed), SC(S20c_GeoPacketsInterruptedRuns),
     SC(S21a_GeoWorkersMatchCalls), SC(S21b_GeoWorkersSkinnedDynamicNonIndexed), SC(S21c_GeoWorkersInterruptedRuns), SC(S21d_GeoWorkersOcclusionQueries), SC(S21e_GeoWorkersThousandsOfPackets),
     SW(S17_SwapChainFrames), SW(S17b_SwapChainChurn600Frames), SW(S17c_ResizeBuffers),

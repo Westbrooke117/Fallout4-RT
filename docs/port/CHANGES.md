@@ -243,6 +243,22 @@ With the unchanged executable pull request 7 is missing, and nothing else.
 | A shader resource view of levels the texture does not have is refused, as Direct3D 11 does (pull request 22, warny) | none | `rhi/native/n11_device.h`; test `S13c` |
 | The setup's search for the game survives a library on a drive that is gone (issue 34) | none | `rhi/setup/setup.ps1` |
 
+**1.4.5** added:
+
+| Change | Switch | Where |
+|---|---|---|
+| The wait for the frame rate comes before the game reads the mouse and the gamepad: 13.4 to 0.6 ms from the mouse to drawing. No row in the menus | `F4RHI_FRESH` | [3.10](#the-newest-input-in-the-picture-f4rhi_fresh-always-on-no-row-in-the-menus); `rhi/fg/fresh.inl` |
+| A copy between textures of different formats is left out and a box is cut at the edges, as Direct3D 11 does. Direct3D 12 refuses the whole command list instead ("a command list did not close: 0x80070057") and the device is lost. The character creator copies its face mask (`Textures\Interface\CharacterGen\*HeadMask.dds`) into an 8-bit texture, so a mod's mask in another format ended the game there (issue 36). Seen in the game with a mask of four channels: the log names the copy that was left out, and the creator opens | none | `rhi/native/n11_draw.h` (`CopyFits`); test `S19k` |
+| Our own light filter in half the time; no sun rays in rooms whose sun is black (pull requests 24, 28, 29, 30, StarMrGamer); half the rays as a choice (27) | `F4RHI_RTSKIPFLAT`, `F4RHI_RTSUNSKIP`, `F4RHI_GI_CHECKER` | [3.5](#35-indirect-light-gi); `rhi/rt/rt_denoise.hlsl` |
+| Our own light filter: no bright dots where a surface has just come into view (issue 37) | `F4RHI_GI_YOUNG` | 3.5, "What has just come into view"; `rt_test -young` |
+| DLSS mode, upscaler, Ray Reconstruction and frame generation change while the game runs | `F4RHI_DLSS`, `F4RHI_UPSCALER`, `F4RHI_DLSS_RR`, `F4RHI_FG` | [3.10](#310-dlss-ray-reconstruction-hdr-reflex); `UpscalerLive` in `rhi/f4rhi.cpp` |
+| Clearer pictures under an upscaler: texture levels, and sharpening that rises in motion | `F4RHI_TEX_DETAIL`, `F4RHI_SHARPEN` | 3.10; `rhi/dlss/dlss_hdr.inl` |
+| Distant stand-ins: the distance is measured to their real bound, and is a choice | `F4RHI_LODCASTERS_RANGE` | [3.4](#34-sun-shadows); `rhi/sun/lodcasters.inl` |
+| The flashlight's size, and far less light around its beam | `F4RHI_PIPBOYLIGHT_WIDTH`, `F4RHI_PIPBOYLIGHT_SPILL` | [`rt_pipboy.md`](rt_pipboy.md) |
+| The game's extra light on characters is off in the play configuration (pull request 32, Westbrooke117) | `F4RHI_CHARLIGHT` | `rhi/options/options.h` |
+| A choice of the FSR version (pull request 26, StarMrGamer) | `F4RHI_FSR_VERSION` | [`upscalers.md`](upscalers.md) |
+| The scan for the pipeline plan opens files by their real names (issue 38, Linux) | none | `devtools/psoscan` |
+
 ---
 
 ## 2. Architecture
@@ -814,6 +830,19 @@ whole (writing bit fields in place read it back and cost 3.9 ms a frame).
 - **Tried and not adopted:** value 2 (terrain LOD too: shows nothing more); `F4RHI_LODDIST=1.5` (the game's LOD
   switch distances pushed out through `F4RHI_LodDistances` from 0x1407c7070: +0.05 to +0.10 ms, no visible gain).
 
+- **How far (`F4RHI_LODCASTERS_RANGE`, live, the row "Distant shadows").** Off, 350 m (24,000 units, the default), 700 m, 1400 m or Maximum. Until 2026-12-31 the distance was
+  measured to a bound that is not one: for these shapes the game keeps the block's corner with a radius of 4, 8 or 16 units, so a block that begins 7,500 units away
+  counted as 31,700 and most trees and houses just past the loaded cells cast nothing at 24,000. It is now measured to the mesh's own bound. When the triangle bound is
+  reached the nearest shapes come first (before: the first found). Seen in the game on a saved game by the quarry north-east of Concord, sun at 8:00 (each shape is a block of
+  several cells' houses or trees):
+
+  | Distance | Shapes in the scene | of them trees | Memory | Frame |
+  |---|---|---|---|---|
+  | Off | 0 | 0 | 0 | 7.65 ms |
+  | 350 m | 31 | 16 | 16 MB | 7.69 ms |
+  | 700 m | 83 | 41 | 43 MB | 7.74 ms |
+  | Maximum | 190 (26 past the triangle bound) | 95 | 89 MB | 7.78 ms |
+
 #### Structure pool, build rate, read batching
 
 See [3.12](#312-performance-hitches-and-loading): these are hitch fixes to the scene's upkeep.
@@ -935,6 +964,73 @@ under Ray Reconstruction and NRD are **built, switched off**. Checks **R10**, **
   in Boston, 8.2 to 2.6 in Sanctuary, 15.7 to 5.5 in Mass Fusion; the frame 18.4 to 13.0, 17.9 to 12.1 and 27.9 to 16.0 ms.
 - **Measured here** (RTX 5090): every ray pass of `rt_test` within 1 % at 2560 x 1440 in 3840 x 2160 (two runs each); 51 of 51 test pictures the same
   byte for byte. On the walk through Boston: indirect trace 1.277 and 1.278 ms, frame 7.94 and 7.92 ms (one lap each).
+
+#### Our own light filter in half the time (pull requests 24, 27, 28, 29 and 30 by StarMrGamer)
+
+For everybody who plays without Ray Reconstruction: AMD, Intel, and NVIDIA with it switched off. Under Ray Reconstruction this filter does not run and none of
+the shaders that do have changed; only the sun's rays of the third row are saved there too.
+
+| What | Change | From |
+|---|---|---|
+| Sun's shadows | The pixels around are read once for a group (`temporal_sun`), and fully lit or fully dark pixels are passed through (`F4RHI_RTSKIPFLAT`, now 1) | 24 |
+| Bounced light and lamps | The filter's wider rounds take 3 x 3 taps in place of 5 x 5 | 30 |
+| Rooms whose sun is black | No sun shadows are traced there (`F4RHI_RTSUNSKIP`, 1) | 29 |
+| Lamps | What the lamps' pass kept from before a break is not used again after it | 28 |
+| `F4RHI_GI_CHECKER=1` | Half the rays for the bounced light, off by default: it settles on the same picture, but changes about twice as much from frame to frame | 27 |
+
+All light passes together, `rt_test -time`, the interior with 64 lamps:
+
+| Card | Before | Now | With half the rays |
+|---|---|---|---|
+| RTX 5090, 2560 x 1440 in 3840 x 2160 | 1.34 ms | 0.74 ms | 0.71 ms |
+| Radeon graphics of a Ryzen 7 9800X3D, 960 x 540 | 26.1 ms | 15.2 ms | 13.3 ms |
+
+Against the 256-ray reference: shadows 0.0003 off (0.0006 before), bounced light 0.0331 (the same) once settled and 0.0369 (0.0360) after eight frames.
+Two parts were rebuilt on the way in: the shared reads made the bounced light's step slower on both cards, so only the sun has them; and the half-rays code
+made the plain trace a fifth slower on the RTX 5090, so it is a shader of its own.
+
+In the game (RTX 5090, 3840 x 2160, FSR Quality, 1.4.4 against this, standing still; milliseconds a frame):
+
+| Place | The three filters | All our passes | Frame |
+|---|---|---|---|
+| Museum of Freedom | 1.57 -> 0.87 | 4.94 -> 4.22 | 7.32 -> 6.55 |
+| Dugout Inn (black sun) | 1.56 -> 0.63 | 3.48 -> 2.32 | 6.35, held by the frame limit |
+| Faneuil Hall, 10:00, clear | 1.55 -> 0.84 | 4.25 -> 3.55 | 6.72 -> 6.36 (the limit is 6.35) |
+
+The pictures are the same but for the fires' flicker and the dust in the air. With half the rays the trace at Faneuil Hall goes from 0.43 to 0.32 ms. **Not seen in the game on a
+Radeon yet.**
+
+#### What has just come into view (`F4RHI_GI_YOUNG`, 12; our own filter only)
+
+- **Problem** (issue 37): bright dots in dark rooms where a surface has just come into view, at the edge of the picture in a turn or from behind a door. Such a
+  pixel has no past, so the filter judges it by the spread of the 25 around it. Where little light gets in, most of the first rays find none, and 25 that found
+  none have no spread: the filter took the pixel for certainly black and kept it apart from the few that had found a lamp. Those few stayed as dots.
+- **What:** for its first 12 frames a pixel also looks at 16 further out, up to 13 pixels away, and its spread counts 64 times. Brightness then stops
+  nothing at first, only the surfaces do. 0 switches it off; it can be changed while the game runs. ReSTIR (not in the menus) does it for 8 frames.
+- **Measured** (`rt_test -young`, RTX 5090, 1920 x 1080, against the settled picture; the first frame's error):
+
+| Room | Before | Now |
+|---|---|---|
+| A lamp behind a door | 0.543 | 0.254 |
+| Daylight through an opening | 0.516 | 0.236 |
+| A lit room | 0.093 | 0.047 |
+
+  The grain goes from 0.243 to 0.062. Once settled, both are the same within 2 %. The filter takes 0.43 ms with and without it while everything has been seen (2560 x 1440), and
+  0.46 ms in a frame in which everything is new.
+- **In the game** (RTX 5090, FSR Quality, 3840 x 2160): no side effects in the Museum of Freedom, the Dugout Inn, the Speakeasy and at Faneuil Hall. The dots themselves do not show in those
+  well-lit places either way. Not seen on a Radeon yet.
+
+#### The game's extra light on characters (`F4RHI_CHARLIGHT`; 0 in the play configuration, the live menu row "NPC self-lighting"; pull request 32 by Westbrooke117)
+
+- **Problem:** people seem to glow in dark rooms. `DrawWorld::DeferredLightsImpl` 0x1428529b0 adds one more light over the whole screen where
+  the stencil marks an actor (`DFLight` technique 0x4000000, "character light", console `cl`): a rim from fixed directions, with no shadow. Its colour is
+  the ambient light's brought to length 1, and its strength never falls below a fixed floor, so the darker the room the more it stands out.
+- **What:** at 0 the game's own switch for it (0x146721bd0, what `cl off` clears) is held off and the game leaves the pass out, with ray
+  tracing on or off. No shader, no hook and no change to the shader package. At 1 the game's light is as it was.
+- **Offline** (the game's own shader drawn through `f4rhi.dll` over a room lit as the game lights it without ray tracing, with the ambient
+  colours of real interiors): it made the light on an actor 5.0 times as much with the lamp out, 2.1 times by a lamp, 1.1 times in the sun.
+- **To know:** the rim is gone in bright places too. The console's `cl on` has no effect while the option is 0, and `cl off`
+  (some players have it in `sStartingConsoleCommand`) none while it is set to 1.
 
 #### Tried and left out
 
@@ -1063,7 +1159,16 @@ The first version failed its first run in the game; the version in this tree is 
   The test character wears power armour, so the last two rows treat its headlamp as the Pip-Boy's light
   (`F4RHI_PIPBOYLIGHT_TEST=sphere`). That puts the light at the helmet and not at the wrist, which may be why the hand
   is white.
-- **Not tested:** the real Pip-Boy light, out of power armour.
+- **Its size** (`F4RHI_PIPBOYLIGHT_WIDTH`, the live row "Flashlight size (%)", 25 to 250): the circle on a wall grows by that much, its brightness
+  stays. Its cost is the same at every size (Mass Fusion lobby, 3840 x 2160, DLSS Balanced, RTX 5090: lamp trace 0.744 ms at 25, 0.748 at 100,
+  0.758 at 250; 0.437 with the light off).
+- **Its glow** (`F4RHI_PIPBOYLIGHT_SPILL`, 0.005 since 1.4.5, 0.06 before): a dim light over everything ahead, there so that the
+  floor at the feet is not black. With the flashlight's fourfold strength 0.06 was a quarter of the whole Pip-Boy light on every wall nearby: in a
+  dark corridor of the Dugout Inn the sides of the picture went from 19 (light off) to 82 of 255. With 0.005 it
+  is 26, and in the Mass Fusion lobby 15.8 against 15.5 with the light off (48.9 before). At exactly 0 the surroundings get darker than with the light
+  off (13.7 and 11.8), because the exposure follows the beam.
+- **Not seen:** the size with a real power armour headlamp (the log shows its cone handed over at 54 degrees for 200, 35 for 100). A mining helmet put on by
+  a console command lights nothing ahead in any mode, the game's own included: its lamp points 135 degrees off the view on such a character.
 - **Open:** the hand under the real light (`F4RHI_PIPBOYLIGHT_FP=0` gives it none of the light); whether the lost
   pattern matters; the flashlight's strength; the round light's cost, above the 0.1 ms aimed at.
 
@@ -1287,9 +1392,86 @@ DLSS before post-processing, motion-vector corrections and frame generation are 
   2. The game's jitter sequence has 8 phases; upscaling wants 8 x (output/render)^2. `F4RHI_Jitter`, called from
      `BSGraphics::State::UpdateTemporalData` 0x141d22a10, substitutes a longer sequence (18 phases at quality).
   3. There was no texture mip bias. The layer now adds log2(render/output) to samplers.
+     (Since 1.4.5 up to one level more for the world's textures: "Clearer pictures under an upscaler" below.)
   4. The render size: the ratio written is now the next 1/1024 step at or above the size DLSS asks for.
 
   History is also reset on camera cuts.
+- **The upscaler's settings change while the game runs (1.4.5).** `F4RHI_DLSS` (off, the three modes, DLAA), `F4RHI_UPSCALER`, `F4RHI_DLSS_RR` and `F4RHI_FG`
+  were read once at the start; they are live rows now, in our window, in Settings > Display, in play, in the pause menu and in the main menu. `UpscalerLive`
+  (`f4rhi.cpp`) takes a change over a quarter of a second after the last one, so stepping through a row loads only what it stops at, from `F4RHI_Frame` on the
+  game's main thread: the frame is drawn and not yet presented, and no list of ours is open. It waits for the card, gives back what is no longer used, starts
+  what was not started yet (NGX once a run; Ray Reconstruction and frame generation at their first use), and has the render size and the mip bias read again.
+  The layer writes all samplers anew for another mip bias (`Device::SetBias`). With the scale gone (off, DLAA) the game's own dynamic-resolution fields are put
+  back as they were found (ratios 1, flags 1 0 1 1). Frame generation is really stopped: its thread ends, its memory is given back and the layer presents again.
+
+  The longest frame of a switch, RTX 5090, 3840 x 2160:
+  | switch | longest frame |
+  | --- | --- |
+  | DLSS mode (Ray Reconstruction on) | 38 to 46 ms |
+  | Ray Reconstruction off / on | 122 ms / 71 ms |
+  | frame generation on / off | 86 to 201 ms / 66 to 68 ms |
+  | DLSS for the first time in a run that began with it off | about 2 s, once: NGX starts |
+
+  Frame times after a switch are those of a run that began that way: Balanced 7.49 ms at the start and 7.57 ms after quality, performance, DLAA and off; off
+  8.95 ms at the start and 8.94 ms after five switches. Our own light filters keep their textures once they were used (350 to 700 MB at 3840 x 2160, measured over 22 switches in a row, no growth with further switches) until the
+  game ends, as they did for the numpad switch. Checked with HDR on and off, over a change of cell with frame generation on, FSR 3.1.6 and XeSS 2.0.2.
+
+  Frame generation measured the time its own loading took as the game's pace and spaced its pictures by it for two seconds afterwards (60 frames in 2.6 s). A
+  single frame three times as long as the pace is no longer counted, nor is the time a feature takes to be made: 60 frames in 0.7 s. This helps after every
+  long frame, not only after a switch.
+- **Clearer pictures under an upscaler (1.4.5).** Two live rows. "Texture sharpness (%)" (`F4RHI_TEX_DETAIL`): NVIDIA's programming guide (3.5)
+  recommends a mip bias of log2(render/output) - 1; the layer had only the first part, the least sharp the guide allows. 100 adds the 1, on
+  the anisotropic samplers, which the game reads the world's textures with; the samplers are written again and their tables started anew, so it works at
+  once. "Sharpening (%)" (`F4RHI_SHARPEN`): the game's own anti-aliasing ended in a sharpening step, which was lost when the upscaler took its
+  place; a contrast-adaptive one of our own now follows the upscaler, before the HUD is drawn, in both orders ("Upscale before effects" on or off).
+  Measured at Faneuil Hall by day (3840 x 2160, RTX 5090, fixed weather, standing; fine detail = mean second difference between neighbouring pixels, 16 frames):
+  | | fine detail | change from frame to frame | frame |
+  | --- | --- | --- | --- |
+  | DLSS Balanced, as before | 3.08 | 0.60 | 7.39 ms |
+  | textures 100 | 3.65 | 0.71 | 7.44 ms |
+  | sharpening 50 | 3.61 | 0.90 | 7.45 ms |
+  | both | 4.48 | 0.84 | 7.46 ms |
+  | DLSS Quality, as before | 3.01 | 0.60 | 8.89 ms |
+
+  (Fires burn in the picture: part of the change is theirs.) The same place with HDR10 output and "Upscale before effects" on: fine detail 3.12 to 4.64 with
+  both, 6.59 with sharpening at 100; median frame 7.84 to 8.03 ms.
+
+  **More where the picture moves (`F4RHI_SHARPEN_MOVE`, percent, 100).** An upscaler takes a moving pixel from between those of its last frame, and leaves and
+  twigs lose about a third of their fine detail by it. The sharpening therefore rises with a pixel's movement, up to double at half a pixel a frame (0.19 of a neighbour's
+  share at most), from a map a quarter of the output's width and height made from the game's motion target. The map counts only while the camera moves (leaves in
+  the wind and pixels nothing wrote a motion to stay as they are) and fades over a quarter of a second, the time the upscaler needs to find the detail again.
+  Bushes and trees at the Red Rocket station, a sideways walk of 100 units a second, DLSS Balanced with Ray Reconstruction (model F), HDR order, fine detail of single frames:
+  | | standing | walking |
+  | --- | --- | --- |
+  | sharpening 0 | 47.1 | 33.2 |
+  | sharpening 50, the same everywhere | 60.3 | 41.7 |
+  | 100 % more in motion (the default) | 59.8 | 52.3 |
+  | 200 % more in motion | 59.5 | 54.5 |
+  | DLSS Quality, the same everywhere | 63.9 | 46.2 |
+  | DLSS Quality, 100 % more in motion | 63.8 | 57.4 |
+  | Ray Reconstruction off, the same everywhere | 79.0 | 50.5 |
+
+  Ray Reconstruction is not the cause: without it the walk costs as much (36 % against 31 %), and part of the higher figure is a dotted grain. Nor is the
+  motion data: compared pixel by pixel with the camera's own motion from depth (`dlssdump NAME` now also writes motion and depth as they are), 96 to 99 % of the
+  picture lies within 1/50 of a pixel, walking and standing. What is wrong is small: swaying leaves have no motion of their own (up to 0.1 pixel a frame), and one
+  distant tree at a time has up to a pixel of false motion. `F4RHI_MV=1` puts both right and changed no figure, neither here nor in a storm; it stays off
+  (and is now read while the game runs). "Upscale before effects" on is the sharper order: 59.8 and 52.7 against 55.8 and 49.3 with it off.
+
+  The same walk and a turn on the spot (15 degrees a second), all at Balanced, fine detail in motion:
+  | | standing | in motion before | in motion with it |
+  | --- | --- | --- | --- |
+  | DLSS, HDR10 output, walk | 64.1 | 44.1 | 58.6 |
+  | DLSS, turn at the Red Rocket station | | 32.1 | 40.7 |
+  | DLSS, HDR10, turn at Faneuil Hall | 16.3 | 12.0 | 16.6 |
+  | FSR 3.1.6, walk | 48.2 | 37.9 | 48.7 |
+  | XeSS 2.0.2, walk | 37.4 | 26.8 | 34.8 |
+
+  Frame time, switched off and on in turns while standing (the pass runs either way of moving): 7.24 / 7.19 and 7.12 / 7.14 ms at Red Rocket, 8.24 / 8.25 and
+  8.27 / 8.25 ms at Faneuil Hall (medians): nothing measurable. Looked at in crops at 2 and 4 times: no outlines. Shimmer in motion has not been judged by an eye.
+
+  The distance at which textures lose size (`F4RHI_TEX_RANGE`) is not the cause: at the open Red Rocket station, 1.5, 2 and 3 times the
+  distance changed the fine detail by less than the run's own noise, for 0.3 to 1.3 GB more; at Faneuil Hall 3 times it takes the
+  memory from 10.6 GB to this renderer's 16 GB limit within seconds. Anisotropic filtering runs at what the game's launcher sets (16 x, 64 samplers).
 - **A CPU-side fix:** DLSS shared a command allocator with the tracing passes and waited for the GPU; on its own ring
   of allocators its CPU cost fell from 2.45-2.58 ms to 0.26-0.30 ms.
 
@@ -1440,6 +1622,26 @@ latency. At 3840 x 2160 with DLSS balanced: 79 rendered and 157 shown a second, 
 0.24 ms), against 125 to 130 without; about 10 ms more delay. In single pictures taken while turning (console `fgshot
 NAME`), generated ones show thin grass, wires and the HUD as cleanly as the rendered ones beside them; nobody has judged
 it in play. The menu row offers Off and 2x (restart).
+
+#### The newest input in the picture (`F4RHI_FRESH`, always on, no row in the menus)
+
+A delay between the mouse and the picture that no latency figure shows, because every figure begins at the frame's start (`rhi\fg\fresh.inl`).
+The game reads the mouse and the gamepad, moves the player and sets the camera at the END of a frame, in the last of its job lists
+(0x140cbe5a0 calls 0x140cbe2c0), at about the time the frame is presented; the next frame draws that camera. The wait that Reflex or
+frame generation puts at the next frame's start therefore comes after the input was read and before it is drawn. Mouse movement was older
+still: Windows' messages are taken at the top of the main loop, one frame before.
+
+With the switch on, that job is held at its door; the main thread presents, takes the wait there (in place of its call of 0x140cbcfa0, which waits for
+the lists' end), takes the mouse's messages once more and lets the job go on. The next frame then begins without a wait. The order of the
+game's own work is unchanged. A job held for more than 50 ms goes on by itself; three times in a row switch the repair off for the session.
+
+Measured outdoors on a saved game, 2026-12-31 (4K, DLSS Quality, RTX 5090), from reading the input to the start of drawing: mouse 13.4 ms, gamepad 5.0 ms
+without it; 0.6 ms for both with it, and 0.7 ms with twofold frame generation. Frame time 9.37 and 9.38 ms. Without it, twofold frame generation
+adds a longer wait and a longer frame (12.7 ms): about 20 ms for the mouse by calculation, not measured. Any value but 0 switches it on.
+In play with twofold frame generation the log gives 0.6 ms at about 79 rendered pictures a second, without a failed picture, and the game feels clearly more responsive than before.
+
+The log also gives, every 600 pictures, the card's time for making the generated pictures (1.3 to 1.5 ms at 4K on an RTX 5090, 2026-12-31) and the time from
+a picture's Present to the display (`rhi\fg\onscreen.h`).
 
 ### 3.11 Menus and screens under a render scale
 
@@ -1915,8 +2117,8 @@ are missing from it.
 
 | Switch | Values | Built-in default | Play | Options | What it does |
 |---|---|---|---|---|---|
-| `F4RHI_DLSS` | 0 / 1 / `dlaa` / `quality` / `balanced` / `performance` | off | `balanced` (ini) | restart | DLSS in place of the game's anti-aliasing, and the render size |
-| `F4RHI_UPSCALER` | `dlss` / `fsr` / `xess` | `dlss` | — | restart | Whose upscaler runs in the mode `F4RHI_DLSS` names (`upscalers.md`) |
+| `F4RHI_DLSS` | 0 / 1 / `dlaa` / `quality` / `balanced` / `performance` | off | `balanced` (ini) | live since 1.4.5 | DLSS in place of the game's anti-aliasing, and the render size |
+| `F4RHI_UPSCALER` | `dlss` / `fsr` / `xess` | `dlss` | — | live since 1.4.5 | Whose upscaler runs in the mode `F4RHI_DLSS` names (`upscalers.md`) |
 | `F4RHI_UPSCALER_SHARPEN`, `F4RHI_UPSCALER_CHECK` | 0 to 1; 1 | 0; 0 | — | — | FSR's own sharpening pass; the maker's checks of its inputs, in the log |
 | `F4RHI_RAYREGEN` | 0 / `nolamps` / 1 | 0 | — | live | AMD's Ray Regeneration cleans the traced light, without or with the lamps (`fsr_rayregen.md`) |
 | `F4RHI_RAYREGEN_LEVEL`, `F4RHI_RAYREGEN_METAL` | 0 / 1 | 1, 1 | — | live | 0: the bounced light's brightness as AMD's library gives it; metal's bounced light from it too |
@@ -1927,7 +2129,7 @@ are missing from it.
 | `F4RHI_DLSSMENUS` | 1 | 0 | — | — | DLSS also runs in menus (stalls; test only) |
 | `F4RHI_DLSSTEST` | 1 / 2 / 3 | 0 | — | — | Skips parts of the DLSS call |
 | `F4RHI_RENDERSCALE` | ratio | from the DLSS mode | — | — | Holds the engine's dynamic resolution at one ratio |
-| `F4RHI_DLSS_RR` | 1 | 0 | 1 (ini) | restart | Ray Reconstruction denoises the traced light |
+| `F4RHI_DLSS_RR` | 1 | 0 | 1 (ini) | live since 1.4.5 | Ray Reconstruction denoises the traced light |
 | `F4RHI_DLSS_RR_PRESET`, `F4RHI_DLSS_RR_RAW` | letter; 1 | default; 0 | — | — | Model preset; skip the linear detour |
 | `F4RHI_DLSS_RR_HEADROOM` | 1 | 0 | 1 (set line; built into the release) | — | With HDR output, Ray Reconstruction's round trip keeps highlights up to the display's peak; nothing without both |
 | `F4RHI_DLSS_RR_HUE` | 0 to 100 | 60 | — | live | How far Ray Reconstruction's input goes to linear light by one factor for the three channels; 0: each by its own |
@@ -1935,6 +2137,7 @@ are missing from it.
 | `F4RHI_GI_SUNSCALE` | 0 to 4 | 1 | 2.3 | live | Strength of bounced sunlight. Above 1 the even sky light outdoors goes down to 0.9 unless `F4RHI_GI_AMBSCALE` is set |
 | `F4RHI_GI_COLOUR` | 0 to 100 | 50 | 55 | live | Bounced light: 100 its own colour, 0 the hue of the game's ambient |
 | `F4RHI_GI_SPOTS` | 0 or more | 1 | — | live | A bounced ray far brighter than those around it shares its light out among them before our own filter; 0: not. Not under Ray Reconstruction |
+| `F4RHI_GI_YOUNG` | 0 to 255 (frames) | 12 | — | live | For so many frames after a surface has come into view our own filter smooths its bounced light without regard to brightness; 0: not (3.5) |
 | `F4RHI_FAR_COLOUR` | 0.5 to 1.5 | 1.25 | — | live | Saturation of distant sunlit surfaces |
 | `F4RHI_DLSS_RR_FIREFLY`, `F4RHI_DLSS_RR_KNEE` | k; 0..1 | 0 (off); unset (the old curve) | — | — | Limit on single bright pixels of the model's input (darkens; rejected); gentler round-trip curve (not measured) |
 | `F4RHI_DLSS_RR_DUMP` | 1 | 0 | — | — | Diagnostic: writes the model's inputs and output of one frame at each named shot |
@@ -1946,9 +2149,10 @@ are missing from it.
 | `F4RHI_HDR_PAPERWHITE` | 40..1000 | 200 | — | restart | Nits of scene white |
 | `F4RHI_HDR_PEAK` | nits | 0: as the display reports | — | restart | Brightest value sent |
 | `F4RHI_HDR_UI`, `_HDR_SHOULDER`, `_HDR_GAMUT`, `_HDR_GAMMA`, `_HDR_TONEMAP`, `_HDR_UICLAMP` | various | paper white, 0.5, 0, 2.2, on, on | — | — | Interface level and tone-curve tuning |
-| `F4RHI_FG` | `auto` / 2.. | 0 | — | restart (Off / 2x) | DLSS frame generation |
+| `F4RHI_FG` | `auto` / 2.. | 0 | — | live since 1.4.5 (Off / 2x) | DLSS frame generation |
 | `F4RHI_FGCEILING`, `_FGHUD`, `_FGMATRIX`, `_FGSLACK` | fps, 0, 1, fraction | unset, 1, 0, 0.5 (per the document) | — | — | Frame-generation pacing and inputs |
 | `F4RHI_REFLEX` | 0 / 1 / 2 | 0 | 1 (ini) | restart | NVIDIA Reflex (2: with boost) |
+| `F4RHI_FRESH` | 0, 3 | 0 | 3 | live | Low input latency, no row in the menus: the wait for the frame rate comes before the game reads the mouse and the gamepad, not after (3.10) |
 | `F4RHI_REFLEXFPS` | fps | just under the display's refresh | — | restart | Frame limit held by Reflex |
 | `F4RHI_REFLEXMARKERS` | 1 | 0 | — | — | Driver may optimise from the markers |
 | `F4RHI_FPSCAP` | fps | 0 | — | live | Own frame cap before the present |
@@ -1963,7 +2167,8 @@ are missing from it.
 | `F4RHI_PLAYERSHADOW` | 0 / 1 | 0 | 0 (ini) | live, not offered in menus | First-person body casts a shadow (withdrawn) |
 | `F4RHI_LODCASTERS` | 1 / 2 | 0 | 1 (launcher) | — | Distant stand-in blocks cast sun shadows (2: terrain too) |
 | `F4RHI_LODCASTERS_TREES` | 0 / 1 | unset: solid sheets | 1 (launcher) | — | Distant trees cast by their leaf cut-outs (0: left out) |
-| `F4RHI_LODCASTERS_TREES_TEX`, `_LODCASTERS_RANGE`, `_LODCASTERS_MAXTRIS`, `_LODCASTERS_RANGES` | size, units, N, flag | ?, 24000, 1500000, off | — | — | Distant-caster atlas size and limits |
+| `F4RHI_LODCASTERS_RANGE` | 0, 1000 to 300000 (units) | 24000 | — | live | "Distant shadows": how far away distant stand-ins cast sun shadows (0: none) |
+| `F4RHI_LODCASTERS_TREES_TEX`, `_LODCASTERS_MAXTRIS`, `_LODCASTERS_RANGES` | size, N, flag | ?, 1500000, off | — | — | Distant-caster atlas size and limits |
 | `F4RHI_LODDIST`, `F4RHI_LODDIST_TERRAIN` | 0.25..4 | 1.0, 1.0 | — | — | Multiplier on the game's LOD switch distances |
 | `F4RHI_MOVEKEEP` | 1 / 2 | 0 | 1 (launcher) | — | Moved objects keep their place in the ray scene |
 | `F4RHI_SKINFEED` | 0 / 1 | 1 | — | — | Skinned casters outside the view are fed to the ray scene every third frame, and a lost turn is made up; 0: as before, with gaps |
@@ -1985,7 +2190,7 @@ are missing from it.
 | `F4RHI_RTBIASMAX` | float | 16 (64 with LOD casters) | — (64 in effect) | — | Cap on the ray start offset |
 | `F4RHI_RTDENOISE` | 0 / `nrd` | own denoiser | — | — | Denoiser off, or NRD |
 | `F4RHI_NRDJITTER`, `F4RHI_NRDNORMAL` | sign; 0..3 | -1, 2 | — | — | NRD input conventions |
-| `F4RHI_RTGEONORMAL`, `F4RHI_RTRESCUE`, `F4RHI_RTJITTEREXACT`, `F4RHI_RTSKIPFLAT` | 0 / 1 | 1, 1, 0, 0 | — | — | Denoiser edge tests and history fetch |
+| `F4RHI_RTGEONORMAL`, `F4RHI_RTRESCUE`, `F4RHI_RTJITTEREXACT`, `F4RHI_RTSKIPFLAT` | 0 / 1 | 1, 1, 0, 1 | — | — | Denoiser edge tests and history fetch |
 
 #### Sun shadows, god rays, contact shadows
 
@@ -2031,6 +2236,7 @@ are missing from it.
 | `F4RHI_GI_BOUNCES` | N / `all` | 1 | — | — | Further bounces (2 or more switch the cache on) |
 | `F4RHI_GI_INDOORS` | 0 / 1 / 2 | 0 | — | live | Interiors only: further bounces added (2: brighter) |
 | `F4RHI_GI_INDOORS_BRIGHT` | number | 2 | — | — | What value 2 multiplies the cache's light by |
+| `F4RHI_CHARLIGHT` | 0 / 1 | not set (the game's) | 0 | live | NPC self-lighting: the game's extra light on characters, which no shadow stops |
 | `F4RHI_GI_CACHE` | 0 / 1 / 2 | 0 | — | — | Radiance cache mode |
 | `F4RHI_GI_CACHE_SCALE`, `_AMB`, `_HISTORY`, `_CELL`, `_BUDGET`, `_CELLS`, `_JITTER`, `_VIS` | numbers | 1, ?, 4, 16, 65536, 19 (log2), 0.5, 1 | — | — | Cache tuning |
 | `F4RHI_GI_RESTIR_TEMPORAL`, `_SPATIAL`, `_VISIBILITY`, `_VALIDATE`, `_RATE`, `_NEIGHBOURS`, `_HISTORY`, `_DENOISE_HISTORY` | numbers | 1, 1, 1, 1, 1, 3, 6, 12 | — | — | ReSTIR parts and counts |
@@ -2054,8 +2260,9 @@ are missing from it.
 | `F4RHI_EMISSIVE_LIGHTS` | 1 | 0 | — | — | Glowing shapes become lights |
 | `F4RHI_EMISSIVE_LIGHTS_SCALE`, `_CAP`, `_RADIUS`, `_MIN`, `_GLOWMAP`, `_MATCH`, `_MAX`, `_FADE`, `_GI`, `_LIST` | numbers | 1, 0.6, 256, 40, 0.3, 1, 32, 45, 1, 0 | — | — | Emissive-light tuning |
 | `F4RHI_PIPBOYLIGHT_MODE` | 0 / 1 / 2 | 0 | — | live | Pip-Boy light: game's own, with shadows, flashlight |
+| `F4RHI_PIPBOYLIGHT_WIDTH` | 25 to 250 | 100 | — | live | "Flashlight size (%)": the width of the flashlight's circle; 200 is twice as wide. Also a power armour's headlamp in flashlight mode |
 | `F4RHI_PIPBOYSHADOW` | 1 | 0 | — | — | Mode 1 when the mode is unset |
-| `F4RHI_PIPBOYSHADOW_HEADLAMP`, `F4RHI_PIPBOYLIGHT_ANGLE`, `_INNER`, `_SPILL`, `_REACH`, `_GAIN`, `_FOLLOW`, `_SIZE`, `_OFFSET` | numbers | 1, 35, 22, 0.06, 2, 4, 0.07, 3, -10,-8,0 | — | — | Shape of the Pip-Boy light and headlamp |
+| `F4RHI_PIPBOYSHADOW_HEADLAMP`, `F4RHI_PIPBOYLIGHT_ANGLE`, `_INNER`, `_SPILL`, `_REACH`, `_GAIN`, `_FOLLOW`, `_SIZE`, `_OFFSET` | numbers | 1, 35, 22, 0.005, 2, 4, 0.07, 3, -10,-8,0 | — | — | Shape of the Pip-Boy light and headlamp |
 | `F4RHI_PIPBOYLIGHT_FP` | 0 / 1 / 2 | 1 | — | — | What the light gives first-person pixels: nothing, what the game gives them, light from the pass's place |
 | `F4RHI_PIPBOYLIGHT_RAYS` | 1 / 2 | 1 | — | — | 2: its shadow rays every other frame (measured dearer offline) |
 | `F4RHI_PIPBOYLIGHT_TEST` | `sphere` | — | — | — | Test only: a headlamp is taken as the Pip-Boy's round light |
@@ -2133,6 +2340,9 @@ Defaults are given as full profile / lite profile where they differ.
 | `F4RHI_TPOSEFIX` | 0, 1 | 0 | 1 | live | Clips whose animation arrives late are started again (3.13) |
 | `F4RHI_LANDFIX` | 0, 1 | 0 | 1 | live | A landing the animations have missed is sent again (3.13) |
 | `F4RHI_TWICEFIX` | 0, 1 | 0 | 1 | live | Two kinds of grenade in the grenade slot: one of them stays (3.13) |
+| `F4RHI_TEX_DETAIL` | 0 to 100 | 0 | 100 | live | "Texture sharpness (%)": mip bias of the world's textures under an upscaler, hundredths of a level |
+| `F4RHI_SHARPEN` | 0 to 100 | 0 | 50 | live | "Sharpening (%)": the finished picture, behind the upscaler and before the HUD |
+| `F4RHI_SHARPEN_MOVE` | 0 to 400 | 0 | 100 | live | How much more of the sharpening goes where the picture moves, percent; no row of its own |
 | `F4RHI_TEX_RANGE`, `_TEX_STATS` | 1 to 40; 0/1 | 1; 0 | — | — | Distance at which textures lose size; counts in the log |
 | `F4RHI_UMBRA_NOSHADOW` | 1 | 0 | 1 (launcher) | — | Visibility query skips the shadow view |
 | `F4RHI_UMBRA_JOBS` | 5..8 | 0 (the game's 4 tiles) | 6 (launcher) | — | Visibility query in more tiles |

@@ -64,9 +64,9 @@ def archives(data_dir):
 
 def loose(data_dir, extensions):
     """Loose files under a Data folder: (name relative to it, read)."""
-    for sub in ("meshes", "materials", "terrain"):
+    for sub in sorted(os.listdir(data_dir), key=lambda n: ({"meshes": 0, "materials": 1, "terrain": 2}.get(n.lower(), 3), n)):   # (in any case: on Linux it matters)
         root = os.path.join(data_dir, sub)
-        if not os.path.isdir(root):
+        if sub.lower() not in ("meshes", "materials", "terrain") or not os.path.isdir(root):
             continue
         for folder, _dirs, names in os.walk(root):
             for n in names:

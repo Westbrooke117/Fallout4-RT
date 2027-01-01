@@ -6,7 +6,9 @@
 // WHAT IS PUT IN. The game stands a BGSDistantObjectBlock in for the cells that are not loaded: a few large static shapes
 // (shader flag 34; terrain LOD: flag 33). The scene refused them (SceneGeometry, the caster feed), so nothing past the
 // loaded cells cast a traced shadow. With the switch on, each such shape that is attached, shown and within
-// F4RHI_LODCASTERS_RANGE units (24,000; measured from the camera to the nearest point of its world bound) gets one
+// F4RHI_LODCASTERS_RANGE units (24,000; live, the menu's "Distant shadows"; measured from the camera to the nearest point of its bound: the mesh's own, placed by the
+// shape's transform. The world bound the game keeps at +0xf0 is not one for these shapes: the block's corner and a radius of 4, 8
+// or 16 units. Measured by it, until 31 Dec 2026, a block was up to 70,000 units farther off than it is) gets one
 // bottom-level structure of its own, built once through the scene's ordinary queue (scene.pending: F4RHI_BLASRATE,
 // F4RHI_BLASMS and the structure pool apply as to any mesh), and one instance.
 //
@@ -28,20 +30,22 @@
 // life guard), attached, shown, in range and drawn with the same segments. Stop registering and the scene's own rule
 // lets the instance go four frames later; the unused structure is swept after 600 frames like any other.
 //
-// BOUNDS. F4RHI_LODCASTERS_MAXTRIS (1,500,000) triangles in all: a shape that would pass it waits (nearest are not
-// preferred: first come). At most two meshes are copied a frame. Memory: a structure takes what the driver asks for an
+// BOUNDS. F4RHI_LODCASTERS_MAXTRIS (1,500,000) triangles in all, the nearest shapes first (LodReach, every 30 frames). At most two meshes are copied a frame. Memory: a structure takes what the driver asks for an
 // uncompacted fast-trace build, 60 to 100 bytes a triangle by the scene's other meshes, so about 90 to 150 MB at the
 // bound; the 600-frame line gives the real figure (the sum of the structures' sizes).
 
 struct LodCasterRec {
     const void* geometry; UINT64 born;            // the feed's entry it was found as (its frame of birth tells a new object at the address)
     MeshKey key = {}, next = {}; bool have = false, waiting = false; UINT64 sig = 0, nextSig = 0, askedAt = 0;   // key: the structure in use; next: one asked for and not built yet
-    UINT tris = 0, nextTris = 0; unsigned char state = 0;   // state: 0 not looked at, 1 in the scene, 2 hidden or detached, 3 out of range, 4 no mesh data yet, 5 segment table not understood, 6 over the triangle bound, 7 not a shape we take, 8 nothing drawn, 9 refused by the scene
+    UINT tris = 0, nextTris = 0, want = 0; float dist = 0; unsigned char state = 0;   // want, dist: the triangles the game draws of it and how far it is, at its last turn (0: not wanted)
+    // state: 0 not looked at, 1 in the scene, 2 hidden or detached, 3 out of range, 4 no mesh data yet, 5 segment table not understood, 6 over the triangle bound, 7 not a shape we take, 8 nothing drawn, 9 refused by the scene
     bool terrain = false, listed = false, cut = false; float alphaRef = 0;   // cut: an alpha-tested shape (tree and fence cards); alphaRef: its threshold when it is in the scene cut out (F4RHI_LODCASTERS_TREES=1)   // listed: registered at its last turn
 };
+static const float kLodRange = 24000;   // F4RHI_LODCASTERS_RANGE when it is not set
 struct LodCastersState {
     std::vector<LodCasterRec> recs; std::unordered_map<const void*, UINT> index;
-    bool read = false; float range = 24000; UINT64 maxTris = 1500000, frames = 0, builds = 0, rebuilds = 0, touches = 0, dropped = 0; bool byDraws = false; double ms = 0;
+    bool read = false; float range = kLodRange, reach = 1e9f;   // reach: how far the triangle bound lets them go
+    UINT64 maxTris = 1500000, frames = 0, builds = 0, rebuilds = 0, touches = 0, dropped = 0; bool byDraws = false; double ms = 0;
     UINT generation = 0; UINT64 cutWhy[5] = {};   // alpha-tested shapes refused since the last line: 0 left out by F4RHI_LODCASTERS_TREES=0, 1 no texture coordinates in the vertex, 2 material or texture not readable, 3 another atlas than the one copied, 4 the copy is not drawn yet
 };
 static LodCastersState lodc;
@@ -118,6 +122,15 @@ static int LodAlphaAsk(const void* geometry, unsigned char* ref)
     return 4;
 }
 
+// How far the shapes can go before the triangle bound is reached, the nearest first.
+static void LodReach()
+{
+    static std::vector<std::pair<float, UINT>> by; by.clear();
+    for (const LodCasterRec& r : lodc.recs) if (r.want) by.push_back({ r.dist, r.want });
+    std::sort(by.begin(), by.end()); lodc.reach = 1e9f; UINT64 sum = 0;
+    for (const auto& b : by) { sum += b.second; if (sum > lodc.maxTris) { lodc.reach = b.first; break; } }
+}
+
 // Frame thread, in RayViewBuild after CasterFeed and before SceneApplyTouches, with the instance table held.
 static void LodCasters()
 {
@@ -131,11 +144,16 @@ static void LodCasters()
     const double t0 = NowMs();
     if (!lodc.read) {
         lodc.read = true; char e[32];
-        if (GetEnvironmentVariableA("F4RHI_LODCASTERS_RANGE", e, sizeof e)) lodc.range = (float)atof(e); if (!(lodc.range >= 1000 && lodc.range <= 300000)) lodc.range = 24000;
+        if (f4opt::Env("F4RHI_LODCASTERS_RANGE", e, sizeof e)) lodc.range = (float)atof(e); if (lodc.range != 0 && !(lodc.range >= 1000 && lodc.range <= 300000)) lodc.range = kLodRange;   // (0: none of them, the menu's "Off")
         if (GetEnvironmentVariableA("F4RHI_LODCASTERS_MAXTRIS", e, sizeof e)) lodc.maxTris = _strtoui64(e, nullptr, 10); if (lodc.maxTris < 10000 || lodc.maxTris > 20000000) lodc.maxTris = 1500000;
         lodc.byDraws = EnvIs("F4RHI_LODCASTERS_RANGES", "draw");
-        Log("lod casters: on (F4RHI_LODCASTERS=%d: object LOD%s): shapes whose world bound comes within %.0f units, %llu triangles at most, ranges from %s; their instances are met by shadow rays alone (mask 0x%x)",
+        Log("lod casters: on (F4RHI_LODCASTERS=%d: object LOD%s): shapes that come within %.0f units, %llu triangles at most (the nearest first), ranges from %s; their instances are met by shadow rays alone (mask 0x%x)",
             mode, mode > 1 ? " and terrain LOD" : "", lodc.range, lodc.maxTris, lodc.byDraws ? "the game's draw ranges" : "the top-level segments that are on", (UINT)rtp::MASK_LOD);
+    }
+    if (lodc.frames % 30 == 29) {   // the range can be changed while the game runs
+        char e[32]; const float want = f4opt::Env("F4RHI_LODCASTERS_RANGE", e, sizeof e) ? (float)atof(e) : kLodRange;
+        if (want != lodc.range && (want == 0 || (want >= 1000 && want <= 300000))) { Log("lod casters: range %.0f units, before %.0f", want, lodc.range); lodc.range = want; }
+        LodReach();
     }
     ++lodc.frames;
     // 1. what the feed has found since
@@ -148,7 +166,7 @@ static void LodCasters()
         if (it != lodc.index.end()) lodc.recs[it->second] = rec; else { lodc.index[p] = (UINT)lodc.recs.size(); lodc.recs.push_back(rec); }
     }
     // 2. every shape in its turn (a third of them a frame)
-    UINT64 trisNow = 0; for (const LodCasterRec& r : lodc.recs) trisNow += r.waiting ? (r.nextTris > r.tris ? r.nextTris : r.tris) : r.have ? r.tris : 0;
+    UINT64 trisNow = 0; for (const LodCasterRec& r : lodc.recs) if (r.listed) trisNow += r.waiting ? (r.nextTris > r.tris ? r.nextTris : r.tris) : r.have ? r.tris : 0;   // (one that has just left keeps its structure for up to 600 frames and must not hold up a nearer one)
     static std::vector<std::pair<UINT, UINT>> ranges; int copies = 0;
     LifeRead life; UINT breath = 0;
     for (size_t k = 0; k < lodc.recs.size();) {
@@ -168,15 +186,16 @@ static void LodCasters()
         // Not to be in the scene (any more): its instance goes now. Left to the scene's own rule it could stay (a shape whose origin is within 6,000
         // units is kept while it is attached and shown), with a structure that holds cells that have since been loaded.
         auto unlist = [&rec](unsigned char why) { rec.state = why; if (rec.listed) { scene.instances.erase(rec.geometry); rec.listed = false; } };
-        CasterLook look = {}; GeomRead r = {}; float wb[4] = {};
-        if (!CasterRead(rec.geometry, &look) || !look.attached || look.hidden || !ReadGeometry(static_cast<const char*>(rec.geometry), &r) || !ReadWorldBound(rec.geometry, wb)) { unlist(2); continue; }
+        CasterLook look = {}; GeomRead r = {}; rec.want = 0;
+        if (!CasterRead(rec.geometry, &look) || !look.attached || look.hidden || !ReadGeometry(static_cast<const char*>(rec.geometry), &r)) { unlist(2); continue; }
         rec.terrain = (r.flags >> 33 & 1) != 0;
         if (!(r.flags & (3ull << 33)) || (rec.terrain && mode < 2) || r.skinned || (r.type != 3 && r.type != 8) || (r.alpha && (r.alphaFlags & 1))) { unlist(7); continue; }
-        {   // in range: the camera to the nearest point of the world bound
-            const float d[3] = { wb[0] - g_cameraPos[0], wb[1] - g_cameraPos[1], wb[2] - g_cameraPos[2] }; const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            if (!(wb[3] > 0 && wb[3] < 1e6f) || !(dist - wb[3] < lodc.range)) { unlist(3); continue; }
-        }
         if (!XfSane(r.xf)) { unlist(9); continue; }
+        {   // in range: the camera to the nearest point of the mesh's bound (a block is placed and scaled, never turned)
+            const float s = r.xf[15], radius = r.bound[3] * s; float sq = 0; for (int a = 0; a < 3; ++a) { const float d = r.xf[12 + a] + r.bound[a] * s - g_cameraPos[a]; sq += d * d; }
+            rec.dist = sqrtf(sq) - radius; if (rec.dist < 0) rec.dist = 0;
+            if (!(radius > 0 && radius < 1e6f) || !(rec.dist < lodc.range)) { unlist(3); continue; }
+        }
         // an alpha-tested shape (the block's tree and fence cards): by the switch, as before (a solid sheet), left out, or cut out
         rec.cut = r.alpha && (r.alphaFlags & 0x200); float alphaRef = 0; const UINT uvOffset = (UINT)((r.desc >> 8) & 0xf) * 4;
         if (rec.cut && trees >= 0) {
@@ -193,6 +212,7 @@ static void LodCasters()
         if (alphaRef > 0) sig ^= 0x7ee5ull << 48;   // (cut out and solid are two meshes: the cut-out one carries texture coordinates)
         sig ^= ((UINT64)r.vertices << 40) ^ ((UINT64)(size_t)r.shape << 1) ^ ((UINT64)r.triangles << 20);   // (another mesh under the same geometry is another signature)
         if (!tris) { unlist(8); continue; }   // nothing of it is drawn: every cell it covers is loaded
+        rec.want = tris; if (rec.dist >= lodc.reach) { unlist(6); continue; }   // nearer ones fill the triangle bound
         // a structure asked for earlier: is it there?
         if (rec.waiting) {
             if (scene.blas.find(rec.next) != scene.blas.end()) { rec.key = rec.next; rec.sig = rec.nextSig; rec.tris = rec.nextTris; rec.have = true; rec.waiting = false; }

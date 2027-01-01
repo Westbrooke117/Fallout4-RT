@@ -412,7 +412,7 @@ static void Frame(const Camera& camGiven, const Camera& prevGiven, const Opt& o)
     memcpy(c.gridMin, gridConstants.gridMin, sizeof c.gridMin); c.gridInvCell = gridConstants.gridInvCell; memcpy(c.gridDim, gridConstants.gridDim, sizeof c.gridDim);
     if (c.lightCount != lightsSet) c.gridDim[0] = c.gridDim[1] = c.gridDim[2] = 0;   // (the grid lists all of them)
     c.tableTex = 2; c.litScale = 3; c.biasGrow = 0.002f; c.biasMax = 4; c.contactLen = gContactLen; c.contactReach = gContactReach;
-    { static float even = -1; if (even < 0) { const char* e = getenv("RT_LIGHTEVEN"); even = e ? (float)atof(e) : 0.25f; if (const char* k = getenv("RT_GICLAMP")) passes.settings.giClamp = (float)atof(k); if (const char* k = getenv("RT_GISPOTS")) passes.settings.giSpots = (float)atof(k); } c.lightEven = even; }   // (environment: for trying values)
+    { static float even = -1; if (even < 0) { const char* e = getenv("RT_LIGHTEVEN"); even = e ? (float)atof(e) : 0.25f; if (const char* k = getenv("RT_GICLAMP")) passes.settings.giClamp = (float)atof(k); if (const char* k = getenv("RT_GISPOTS")) passes.settings.giSpots = (float)atof(k); if (const char* k = getenv("RT_GICHECKER")) passes.settings.giChecker = atoi(k) != 0; } c.lightEven = even; }   // (environment: for trying values)
     c.ambX[3] = o.barShift.x - o.barWas.x; c.ambY[3] = o.barShift.y - o.barWas.y; c.ambZ[3] = o.barShift.z - o.barWas.z;   // (rt_test.hlsl: the bar's motion vectors)
     passes.settings.denoise = o.denoise; passes.settings.nrdShadow = passes.settings.nrdGi = o.nrd;
 #ifndef RT_TEST_NO_MAIN
@@ -817,12 +817,13 @@ static int NrdCompare(const Camera& cam, const std::string& out)
 static int RayRegenTests(const Camera&, const std::string&) { printf("FAILED: this rt_test.exe was built without Ray Regeneration (rhi\\rt\\test\\build_rayregen.ps1)\n"); return 2; }
 #endif
 #include "restir_test.inl"   // ReSTIR GI against the old indirect pass (RestirInit, RestirMaterials, RestirTests, RestirTiming)
+#include "rt_test_young.inl"   // the bounced light where the history is short (YoungTests; rt_test -young)
 #include "bounce_test.inl"   // the radiance cache: every bounce, on screen or not (BounceInit, BounceTests, BounceTiming)
 
 int main(int argc, char** argv)
 { setvbuf(stdout, nullptr, _IONBF, 0);
-    std::string out = ".local\\rt_test"; bool timeOnly = false, nrdOnly = false, scaleOnly = false, combinedOnly = false, transmitOnly = false, contactOnly = false, rayOnly = false; UINT sw = 0, sh = 0, iw = 0, ih = 0;
-    for (int i = 1; i < argc; ++i) { if (!strcmp(argv[i], "-time")) timeOnly = true; else if (!strcmp(argv[i], "-nrd")) nrdOnly = true; else if (!strcmp(argv[i], "-rayregen")) rayOnly = true; else if (!strcmp(argv[i], "-scale")) scaleOnly = true; else if (!strcmp(argv[i], "-combined")) combinedOnly = true; else if (!strcmp(argv[i], "-jitter")) jitterWanted = true; else if (!strcmp(argv[i], "-transmit")) transmitOnly = true; else if (!strcmp(argv[i], "-contact")) contactOnly = true;
+    std::string out = ".local\\rt_test"; bool timeOnly = false, nrdOnly = false, scaleOnly = false, combinedOnly = false, transmitOnly = false, contactOnly = false, rayOnly = false, youngOnly = false; UINT sw = 0, sh = 0, iw = 0, ih = 0;
+    for (int i = 1; i < argc; ++i) { if (!strcmp(argv[i], "-time")) timeOnly = true; else if (!strcmp(argv[i], "-nrd")) nrdOnly = true; else if (!strcmp(argv[i], "-rayregen")) rayOnly = true; else if (!strcmp(argv[i], "-scale")) scaleOnly = true; else if (!strcmp(argv[i], "-combined")) combinedOnly = true; else if (!strcmp(argv[i], "-jitter")) jitterWanted = true; else if (!strcmp(argv[i], "-transmit")) transmitOnly = true; else if (!strcmp(argv[i], "-contact")) contactOnly = true; else if (!strcmp(argv[i], "-young")) youngOnly = true;
         else if (!strcmp(argv[i], "-flags") && i + 1 < argc) gExtraFlags = (UINT)strtoul(argv[++i], nullptr, 0); else if (!strcmp(argv[i], "-skipflat")) passes.settings.atrousSkipFlat = true; else if (!strcmp(argv[i], "-bump") && i + 1 < argc) gBump = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "-render") && i + 2 < argc) { RW = (UINT)atoi(argv[i + 1]); RH = (UINT)atoi(argv[i + 2]); i += 2; } else if (!strcmp(argv[i], "-size") && i + 2 < argc) { sw = (UINT)atoi(argv[i + 1]); sh = (UINT)atoi(argv[i + 2]); i += 2; }
         else if (!strcmp(argv[i], "-inside") && i + 2 < argc) { iw = (UINT)atoi(argv[i + 1]); ih = (UINT)atoi(argv[i + 2]); i += 2; } else out = argv[i]; }
@@ -871,6 +872,7 @@ int main(int argc, char** argv)
         Expect(Dot(d, d) < 0.01f, "the eye can be read from clipToWorld (third column over its last component): %.2f %.2f %.2f", e.x, e.y, e.z); }
     if (rayOnly) return RayRegenTests(cam, out);
     if (transmitOnly) return TransmitTests(out, nrdOnly);
+    if (youngOnly) return YoungTests(out);
     if (contactOnly) return ContactTests(out);
     if (scaleOnly) return ScaleTests(out);
     if (combinedOnly) return CombinedTable(out);

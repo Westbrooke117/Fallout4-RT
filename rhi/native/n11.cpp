@@ -72,7 +72,13 @@ extern "C" ID3D12Resource* N11_Resource12(ID3D11Resource* r) { n11::ResourceCore
 // Marks a texture as used by Direct3D 12 code outside the layer: from now on it is in the common state whenever the layer has closed a list.
 // Frame generation (rhi\fg): the real swap chain under the layer's, whether it allows tearing, and the hooks of n11_device.h.
 extern "C" IDXGISwapChain3* N11_SwapChain12(IDXGISwapChain* layer) { return layer ? static_cast<n11::SwapChain*>(layer)->real.Get() : nullptr; }
-extern "C" void N11_SetMipBias(float bias) { n11::MipBias() = bias; }
+extern "C" void N11_SetMipBias(float bias) { if (n11::g_device) n11::g_device->core.SetBias(n11::MipBias(), bias); else n11::MipBias() = bias; }
+extern "C" void N11_SetTextureBias(float bias) { if (n11::g_device) n11::g_device->core.SetBias(n11::TextureBias(), bias); }
+extern "C" unsigned N11_AnisotropicSamplers(unsigned* most)   // how many there are, and the largest number of samples one of them takes
+{
+    unsigned n = 0; *most = 0; if (!n11::g_device) return 0; n11::Device& d = n11::g_device->core; std::lock_guard<std::mutex> hold(d.stateLock);
+    for (n11::SamplerState* s : d.samplerStates) if (s->desc.Filter == D3D11_FILTER_ANISOTROPIC) { ++n; if (s->desc.MaxAnisotropy > *most) *most = s->desc.MaxAnisotropy; } return n;
+}
 // Other views in the place of these, wherever they are bound or cleared from now on and where they are bound already (n11_context.h, SetStandIns). n 0: none any more.
 extern "C" void N11_StandIns(ID3D11DeviceContext* context, unsigned n, IUnknown* const* was, IUnknown* const* now) { if (context) static_cast<n11::Context*>(context)->SetStandIns(n, was, now); }
 // This view of a texture reads 1 in its fourth channel, as the view of a format without one does.

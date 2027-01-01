@@ -19,12 +19,20 @@ struct PipboyParams {
     float offset[3] = { -10, -8, 0 };       // first person: the light's place from the eye, in units to the right, up and ahead
     float size = 3;                         // radius of its source (soft edges); 0: a point. Under 64
     float outerDeg = 35, innerDeg = 22;     // torch: half angles of the cone's edge and of its full-strength middle
-    float spill = 0.06f;                    // torch: level of the dim light over the half space ahead, as a share of the middle's (under 1)
+    float spill = 0.005f;                   // torch: level of the dim light over the half space ahead, as a share of the middle's (under 1). It was 0.06: with the gain a quarter of the whole Pip-Boy light on every wall nearby
     float reach = 2;                        // torch: its radius over the game's light's
     float gain = 4;                         // torch: its strength over the game's light's at most (PipboyGain)
     float follow = 0.07f;                   // torch: seconds the axis takes to cover 63 % of a change of the view direction (0: at once)
 };
 
+// A cone with the circle it draws on a wall made `size` times as wide (F4RHI_PIPBOYLIGHT_WIDTH, the menu's "Flashlight
+// size"): the tangent of its half angle grows, so that twice the size is twice the circle. From the cosine, and in degrees.
+inline float PipboyWiden(float cosine, float size)
+{
+    if (size == 1 || !(size > 0) || !(cosine > 0.05f && cosine < 1)) return cosine;
+    const float t = std::sqrt(1 - cosine * cosine) / cosine * size; return 1 / std::sqrt(1 + t * t);
+}
+inline float PipboyWidenDeg(float degrees, float size) { return size == 1 ? degrees : std::acos(PipboyWiden(std::cos(degrees * 0.01745329252f), size)) / 0.01745329252f; }
 // The cone's level at the cosine c of the angle from the axis (rt_lights.hlsl TorchCone).
 inline float PipboySmooth(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
 inline float PipboyCone(float c, float cosOuter, float cosInner, float spill)

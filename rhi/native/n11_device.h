@@ -1,6 +1,7 @@
 // Native mode: the device (object creation) and the swap chain. See n11_core.h.
 #pragma once
 #include "n11_draw.h"
+#include "../fg/onscreen.h"
 
 namespace n11 {
 
@@ -123,19 +124,32 @@ inline void Device::SubmitInit()
 }
 // A run of `count` samplers in the shader-visible sampler heap, one run per distinct combination. Direct3D 12 allows 2,048
 // samplers in such a heap: when it is full a new heap is started (the caller sees samplerGen change and binds it).
+inline bool Device::NewSamplerHeap()   // (samplerLock is held)
+{
+    D3D12_DESCRIPTOR_HEAP_DESC h = {}; h.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER; h.NumDescriptors = 2048; h.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE; ComPtr<ID3D12DescriptorHeap> fresh;
+    if (FAILED(d12->CreateDescriptorHeap(&h, IID_PPV_ARGS(&fresh)))) return false;
+    oldSamplerHeaps.push_back(samplerHeap); samplerHeap = fresh; samplerCpu = fresh->GetCPUDescriptorHandleForHeapStart().ptr; samplerGpu = fresh->GetGPUDescriptorHandleForHeapStart().ptr;
+    samplerTableOf.clear(); samplerUsed = 0; ++samplerGen; if (samplerGen < 4 || samplerGen % 50 == 0) Log("native: sampler heap %u started (%u sampler combinations so far)", samplerGen + 1, samplerTables); return true;
+}
+inline void Device::WriteSampler(SamplerState* s)
+{
+    D3D12_SAMPLER_DESC x = ToD3D12(s->desc); if (!(x.Filter & 0x80) && x.MaxLOD > 0) { x.MipLODBias += MipBias(); if (x.Filter == D3D12_FILTER_ANISOTROPIC) x.MipLODBias += TextureBias(); }
+    d12->CreateSampler(&x, s->handle);
+}
+// Another bias (one of the two above) while the game runs: the samplers are written again where they are, and the tables made
+// from them are left behind with their heap, as when it is full.
+inline void Device::SetBias(float& which, float bias)
+{
+    std::lock_guard<std::mutex> hold(stateLock); if (which == bias) return; which = bias; if (samplerStates.empty()) return;
+    std::lock_guard<std::mutex> hold2(samplerLock); if (!NewSamplerHeap()) return; for (SamplerState* s : samplerStates) WriteSampler(s);
+}
 inline D3D12_GPU_DESCRIPTOR_HANDLE Device::SamplerTable(SamplerState* const* samplers, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* handles)
 {
     UINT ids[kSamplerSlots + 1]; for (UINT i = 0; i < count; ++i) ids[i] = samplers[i]->id; ids[count] = count;
     UINT64 hash = HashBytes(ids, sizeof(UINT) * (count + 1));
     std::lock_guard<std::mutex> hold(samplerLock);
     auto it = samplerTableOf.find(hash); if (it != samplerTableOf.end()) { D3D12_GPU_DESCRIPTOR_HANDLE g = { samplerGpu + (UINT64)it->second * samplerStep }; return g; }
-    if (samplerUsed + count > 2048) {
-        D3D12_DESCRIPTOR_HEAP_DESC h = {}; h.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER; h.NumDescriptors = 2048; h.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE; ComPtr<ID3D12DescriptorHeap> fresh;
-        if (SUCCEEDED(d12->CreateDescriptorHeap(&h, IID_PPV_ARGS(&fresh)))) {
-            oldSamplerHeaps.push_back(samplerHeap); samplerHeap = fresh; samplerCpu = fresh->GetCPUDescriptorHandleForHeapStart().ptr; samplerGpu = fresh->GetGPUDescriptorHandleForHeapStart().ptr;
-            samplerTableOf.clear(); samplerUsed = 0; ++samplerGen; if (samplerGen < 4 || samplerGen % 50 == 0) Log("native: sampler heap %u started (%u sampler combinations so far)", samplerGen + 1, samplerTables);
-        } else samplerUsed = 0;
-    }
+    if (samplerUsed + count > 2048 && !NewSamplerHeap()) samplerUsed = 0;
     UINT first = samplerUsed; samplerUsed += count; ++samplerTables; D3D12_CPU_DESCRIPTOR_HANDLE at = { samplerCpu + (SIZE_T)first * samplerStep };
     d12->CopyDescriptors(1, &at, &count, count, handles, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     samplerTableOf[hash] = first; D3D12_GPU_DESCRIPTOR_HANDLE g = { samplerGpu + (UINT64)first * samplerStep }; return g;
@@ -219,7 +233,7 @@ struct DeviceCom final : ID3D11Device, IDXGIDevice1 {
     HRESULT STDMETHODCALLTYPE CreateDepthStencilState(const D3D11_DEPTH_STENCIL_DESC* d, ID3D11DepthStencilState** out) override { if (!d) return E_INVALIDARG; if (!out) return S_FALSE; D3D11_DEPTH_STENCIL_DESC z; memset(&z, 0, sizeof z); z.DepthEnable = d->DepthEnable; z.DepthWriteMask = d->DepthWriteMask; z.DepthFunc = d->DepthFunc; z.StencilEnable = d->StencilEnable; z.StencilReadMask = d->StencilReadMask; z.StencilWriteMask = d->StencilWriteMask; z.FrontFace = d->FrontFace; z.BackFace = d->BackFace; DepthStencilState* s; if (MakeState(&z, 2, &s) == S_OK) s->d12 = ToD3D12(*d); *out = s; return S_OK; }
     HRESULT STDMETHODCALLTYPE CreateRasterizerState(const D3D11_RASTERIZER_DESC* d, ID3D11RasterizerState** out) override { if (!d) return E_INVALIDARG; if (!out) return S_FALSE; RasterizerState* s; if (MakeState(d, 3, &s) == S_OK) s->d12 = ToD3D12(*d); *out = s; return S_OK; }
     HRESULT STDMETHODCALLTYPE CreateSamplerState(const D3D11_SAMPLER_DESC* d, ID3D11SamplerState** out) override
-    { if (!d) return E_INVALIDARG; if (!out) return S_FALSE; SamplerState* s; if (MakeState(d, 4, &s) == S_OK) { D3D12_SAMPLER_DESC x = ToD3D12(*d); if (MipBias() != 0 && !(x.Filter & 0x80) && x.MaxLOD > 0) x.MipLODBias += MipBias(); s->handle = core.samplerPool.Alloc(); core.d12->CreateSampler(&x, s->handle); } *out = s; return S_OK; }
+    { if (!d) return E_INVALIDARG; if (!out) return S_FALSE; SamplerState* s; if (MakeState(d, 4, &s) == S_OK) { std::lock_guard<std::mutex> hold(core.stateLock); s->handle = core.samplerPool.Alloc(); core.WriteSampler(s); core.samplerStates.push_back(s); } *out = s; return S_OK; }
     HRESULT STDMETHODCALLTYPE CreateQuery(const D3D11_QUERY_DESC* d, ID3D11Query** out) override { if (!d) return E_INVALIDARG; if (!out) return S_FALSE; Query* q = new Query(&core); q->desc = *d; if (d->Query == D3D11_QUERY_OCCLUSION || d->Query == D3D11_QUERY_OCCLUSION_PREDICATE) q->slot = core.OcclusionSlot(); *out = q; return S_OK; }
     HRESULT STDMETHODCALLTYPE CreatePredicate(const D3D11_QUERY_DESC* d, ID3D11Predicate** out) override
     {
@@ -665,7 +679,7 @@ inline bool HdrProbe(IDXGIFactory* factory, HWND window, N11HdrInfo* info)
 }
 struct SwapChain final : IDXGISwapChain {
     std::atomic<ULONG> refs{ 1 }; DeviceCom* device; ComPtr<IDXGISwapChain3> real; ComPtr<IDXGIFactory2> factory; DXGI_SWAP_CHAIN_DESC desc = {}; PrivateData priv;
-    Texture2D* back = nullptr; Texture2D* encoded = nullptr; int hdr = 0; N11HdrInfo hdrInfo = {}; std::vector<std::unique_ptr<Res>> buffers; bool tearing = false; UINT presents = 0; double presentMs = 0;
+    Texture2D* back = nullptr; Texture2D* encoded = nullptr; int hdr = 0; N11HdrInfo hdrInfo = {}; std::vector<std::unique_ptr<Res>> buffers; bool tearing = false; UINT presents = 0; double presentMs = 0; OnScreen onScreen;
     ComPtr<ID3D12InfoQueue> infoQueue; bool infoAsked = false; int infoPrinted = 0; UINT64 sent[2] = {};   // sent: with F4RHI_NOPRESENT, the fence values of the last two frames
 
     // After the real swap chain exists: its colour space, or the way back to the caller's format when the system
@@ -752,7 +766,7 @@ struct SwapChain final : IDXGISwapChain {
         c->Submit();
         CheckAlive(&device->core, "before present"); QueryPerformanceCounter(&pq0);
         if (noPresent) { device->core.WaitFor(sent[presents & 1]); sent[presents & 1] = device->core.fenceValue; }
-        else { hitch::Scope hs(hitch::kPresent); subq::Flush(); hr = real->Present(sync, (!sync && tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0); }
+        else { hitch::Scope hs(hitch::kPresent); subq::Flush(); hr = real->Present(sync, (!sync && tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0); onScreen.Presented(real.Get()); }
         } else hr = taken;   // the hook presents: the time measured below is the time inside it (recording its list, and any holding back)
         QueryPerformanceCounter(&pq1); QueryPerformanceFrequency(&pqf); presentMs += (pq1.QuadPart - pq0.QuadPart) * 1000.0 / pqf.QuadPart; CheckAlive(&device->core, "after present");
         {   // with the Direct3D 12 debug layer on (F4RHI_D3D12_DEBUG=1): its messages go to the log, the first 400
@@ -763,7 +777,8 @@ struct SwapChain final : IDXGISwapChain {
         }
         ++device->core.frame; device->core.Collect(); device->core.PsoPairsKick(); device->core.PsoPlanKick();
         if ((presents % 600) == 599 && device->core.psoPlan.on) { std::lock_guard<std::mutex> hold(device->core.psoLock); device->core.psoPlan.Summary("so far"); }
-        if ((++presents % 600) == 0) { Log("native: Present itself took %.2f ms a frame over the last 600%s", presentMs / 600, taken == S_FALSE ? "" : " (inside the present hook: frame generation presents on its own thread)"); presentMs = 0; } if ((presents % 600) == 0) Log("native: frame %u: %llu draws and %llu submits so far, %ld pipelines (%.0f ms creating them), upload memory %.0f MB, %u sampler tables, %llu state changes", presents, c->statDraws, c->statSubmits, device->core.psoCreated, device->core.psoMs, device->core.upload.bytes / 1048576.0, device->core.samplerTables, c->statBarriers); if ((presents % 600) == 0) { static unsigned long long was = 0, wasB = 0, wasH = 0; const unsigned long long n = g_paddedCopies.load(), b = g_paddedBytes.load(), h = g_paddedHits.load(); if (n) Log("native: constant buffers bound as a zero-padded copy over the last 600 frames: %.1f copies a frame, %.1f KB a frame; %.1f more a frame used a copy made earlier in the list", (n - was) / 600.0, (b - wasB) / 600.0 / 1024.0, (h - wasH) / 600.0); was = n; wasB = b; wasH = h; }
+        if ((++presents % 600) == 0) { double mean = 0, most = 0; const unsigned seen = onScreen.Take(&mean, &most); if (seen) Log("native: a picture is on the display %.1f ms after its Present (longest %.1f; %u looked at)", mean, most, seen);
+            Log("native: Present itself took %.2f ms a frame over the last 600%s", presentMs / 600, taken == S_FALSE ? "" : " (inside the present hook: frame generation presents on its own thread)"); presentMs = 0; } if ((presents % 600) == 0) Log("native: frame %u: %llu draws and %llu submits so far, %ld pipelines (%.0f ms creating them), upload memory %.0f MB, %u sampler tables, %llu state changes", presents, c->statDraws, c->statSubmits, device->core.psoCreated, device->core.psoMs, device->core.upload.bytes / 1048576.0, device->core.samplerTables, c->statBarriers); if ((presents % 600) == 0) { static unsigned long long was = 0, wasB = 0, wasH = 0; const unsigned long long n = g_paddedCopies.load(), b = g_paddedBytes.load(), h = g_paddedHits.load(); if (n) Log("native: constant buffers bound as a zero-padded copy over the last 600 frames: %.1f copies a frame, %.1f KB a frame; %.1f more a frame used a copy made earlier in the list", (n - was) / 600.0, (b - wasB) / 600.0 / 1024.0, (h - wasH) / 600.0); was = n; wasB = b; wasH = h; }
         if ((presents % 600) == 0) { double* s = subq::Steps(); LARGE_INTEGER f; QueryPerformanceFrequency(&f); const double k = 1000.0 / f.QuadPart / 600; Log("native: frame %u: submits, ms a frame: close %.3f, upload list %.3f, states %.3f, allocator for the transitions %.3f, recording them %.3f, hand over %.3f, rest %.3f; opening the next list: allocator %.3f, list %.3f; allocators given to deferred contexts again %llu", presents, s[0] * k, s[1] * k, s[2] * k, s[3] * k, s[4] * k, s[5] * k, s[6] * k, s[7] * k, s[8] * k, device->core.recycled); for (int i = 0; i < subq::kStCount; ++i) s[i] = 0; }
         if ((presents % 600) == 0 && subq::On()) { auto& q = subq::S(); Log("native: frame %u: submit thread, a frame over the last 600: %.1f tasks, %.2f ms of its time; callers waited %.3f ms for it to catch up (%.1f times); lists wanted back too early %.2f", presents, q.tasks.exchange(0) / 600.0, q.busyUs.exchange(0) / 6e5, q.flushUs.exchange(0) / 6e5, q.flushes.exchange(0) / 600.0, q.resets.exchange(0) / 600.0); }
         if ((presents % 600) == 0 && device->core.psoAsync) { Device& d = device->core; std::lock_guard<std::mutex> hold(d.psoLock); Log("native: frame %u: pipelines made by worker threads so far %ld in %.0f ms of their time (%ld failed; the latest was ready %.0f ms at most after its draw); %ld times the game's own shaders stood in meanwhile; %ld draws left out waiting", presents, d.psoAsyncMade, d.psoAsyncMs, d.psoAsyncFailed, d.psoAsyncLateMs, d.psoStoodIn, d.psoLeftOut); }

@@ -431,6 +431,8 @@ static void PipboyCheck(const Camera& cam, const std::string& out)
         { float axis[3] = { 0, 1, 0 }; const float want[3] = { 0.1736f, 0.9848f, 0 }; PipboyAxis(axis, want, tp.follow, tp); const float part = std::asin(axis[0]) / (10 * d2r);   // a turn of 10 degrees, one time constant later
           float cut[3] = { 0, 1, 0 }; const float back[3] = { 0, -1, 0 }; PipboyAxis(cut, back, 0.016f, tp); float first[3] = { 0, 0, 0 }; PipboyAxis(first, want, 0.016f, tp);
           Expect(part > 0.55f && part < 0.7f && cut[1] == -1 && std::fabs(first[0] - want[0]) < 1e-4f, "the axis: %.0f %% of a 10-degree turn after %.2f s, a half turn at once, the first frame at the view direction", 100 * part, tp.follow); }
+        { bool fine = true; float worst = 0; for (const float size : { 0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 2.5f }) { const float o = PipboyWidenDeg(tp.outerDeg, size), i = PipboyWidenDeg(tp.innerDeg, size); worst = (std::max)(worst, std::fabs(std::tan(o * d2r) / std::tan(tp.outerDeg * d2r) / size - 1)); fine = fine && i >= 1 && i < o && o >= 5 && o <= 85; }
+          Expect(fine && worst < 1e-3f && PipboyWidenDeg(tp.outerDeg, 1) == tp.outerDeg && PipboyWiden(0.7f, 1) == 0.7f, "size: the circle on a wall grows as asked (%.4f %% off at most from 25 to 250 %%), 100 %% changes nothing; the edge at %.1f degrees with 25 %%, %.1f with 250 %%", worst * 100, PipboyWidenDeg(tp.outerDeg, 0.25f), PipboyWidenDeg(tp.outerDeg, 2.5f)); }
         // the pass against the same formula on the CPU: a torch with no N.L (attenuation only), unshadowed, in the middle of the room
         Light t = PointLight({ -200, -100, 150 }, 500, 1.0f, 0.9f, 0.8f); const float ax[3] = { 0.6f, 0.8f, 0 }; PipboyTorch(t, ax, tp); t.flags |= LIGHT_FLAT; t.flags &= ~(UINT)LIGHT_SPECULAR;
         Pic p = run({ t }, noRays, 2); Img dp = RB(gDepth.Get()); albedoImg = RB(gAlbedo.Get());
@@ -451,8 +453,12 @@ static void PipboyCheck(const Camera& cam, const std::string& out)
         SaveShown(out + "pipboy_flashlight.png", pt, 1); SaveShown(out + "pipboy_flashlight_reference.png", ref, 1);
         Expect(d.rel < 0.03, "the flashlight from beside the eye, after 32 frames: %.2f %% from brute force (limit 3 %%)", 100 * d.rel);
         LOpt soft = q; soft.pad2 = PipboyConstant(0, tp.size); LOpt raw = soft; raw.raw = true;
-        const double still = flicker(soft, { torch }, 0), sway = flicker(soft, { torch }, 2), stillRaw = flicker(raw, { torch }, 0), swayRaw = flicker(raw, { torch }, 2);
-        Expect(sway <= still * 1.25 + 0.002 && swayRaw <= stillRaw * 1.25 + 0.002, "12 frames: the picture changes %.3f %% a frame with the flashlight still and %.3f %% with the view direction swaying (raw: %.3f %% and %.3f %%; limit: a quarter more + 0.2 %%)", 100 * still, 100 * sway, 100 * stillRaw, 100 * swayRaw);
+        // the beam really moves over the wall when the view direction sways, and that part is no fault: the same sway without rays is exact, so what it changes is the movement alone. The dim light around the beam only hides it (it is in the total)
+        LOpt exact = noRays; exact.pad2 = PipboyConstant(0, tp.size); exact.raw = true;
+        auto steady = [&](float spill, const char* which) { PipboyParams sp = tp; sp.spill = spill; Light l = beside; PipboyTorch(l, &fwd.x, sp);
+            const double still = flicker(soft, { l }, 0), sway = flicker(soft, { l }, 2), stillRaw = flicker(raw, { l }, 0), swayRaw = flicker(raw, { l }, 2), moves = flicker(exact, { l }, 2);
+            Expect(sway <= still * 1.25 + moves * 1.1 + 0.0002 && swayRaw <= stillRaw * 1.25 + moves * 1.1 + 0.0002, "12 frames, %s (spill %.3f): the picture changes %.3f %% a frame with the flashlight still and %.3f %% with the view direction swaying, of which the beam's own movement is %.3f %% (raw: %.3f %% and %.3f %%; limit: a quarter more than still + the movement and a tenth + 0.02 %%)", which, spill, 100 * still, 100 * sway, 100 * moves, 100 * stillRaw, 100 * swayRaw); };
+        steady(tp.spill, "as set"); steady(0, "no dim light"); steady(0.06f, "as up to 1.4.4");
     }
     // (e) first-person pixels (the arms, the weapon: here the ball before the camera) and the light: rtp::PipboyOptions
     {

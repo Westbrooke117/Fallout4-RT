@@ -7,7 +7,7 @@
 //   frame's moments (mean and mean square of luma), t_geo / t_geoPrev this and last frame's geometry at this pass's
 //   resolution, t_motion the game's motion vectors (full resolution).
 //   u_0 new accumulation, u_1 new moments, u_2 the atrous filter's first input (rgb, a = variance of the accumulated value).
-//   p_b most frames to accumulate; p_c (float) how many standard deviations of this frame's 5x5 neighbourhood the
+//   p_b most frames to accumulate (indirect light: bits 16 to 23 the frames for which the variance around counts, bits 24 to 31 times what, "young" below); p_c (float) how many standard deviations of this frame's 5x5 neighbourhood the
 //   history may differ from its mean before it is clamped (0: no clamp) - this is what stops ghosting when the light
 //   changes without the surface moving (a character's shadow leaving a wall). With p_d bit 1 (indirect light) p_c
 //   counts standard errors of the neighbourhood's mean instead, against the history's own mean there (see below).
@@ -33,16 +33,20 @@ uint2 PassSize() { return (uint2(g_size) + p_a - 1) / p_a; }
 float3 PosAt(int2 q, float dist) { return g_cameraPos + ViewDir(float2(q * p_a) + 0.5) * dist; }
 float3 Signal(int2 q) { float4 v = t_a.Load(int3(q, 0)); return (p_d & 16) ? v.aaa : v.rgb; }
 
-[numthreads(8, 8, 1)]
-void temporal(uint3 id : SV_DispatchThreadID)
+static const int2 kWide[16] = { int2(5, 2), int2(-2, 5), int2(-5, -2), int2(2, -5), int2(7, -5), int2(5, 7), int2(-7, 5), int2(-5, -7), int2(10, 3), int2(-3, 10), int2(-10, -3), int2(3, -10), int2(9, -9), int2(9, 9), int2(-9, 9), int2(-9, -9) };   // "young" in Temporal
+groupshared float4 s_near[144];   // temporal_sun: a group's 8 x 8 pixels and the two around them. rgb signal, a: 1 where there is a surface
+void Temporal(const int2 px, const uint thread, const bool shared_)
 {
-    int2 px = id.xy; int2 size = PassSize(); if (px.x >= size.x || px.y >= size.y) return;
+    const int2 size = PassSize(); if (px.x >= size.x || px.y >= size.y) return;
     float4 geo = t_geo.Load(int3(px, 0)); float3 raw = Signal(px);
     if (geo.w <= 0) { u_0[px] = float4(raw, 0); u_1[px] = 0; u_2[px] = float4(raw, 0); return; }
 
     // this frame's neighbourhood: mean and spread, of the colour (for the clamp) and of the luma (variance while the history is short)
     float3 m1 = 0, m2 = 0; float n = 0, alike = 0;   // alike: at the pixel's distance and facing the same way (the pixel itself counts)
-    for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+    if (shared_) {
+        const uint at = (thread / 8 + 2) * 12 + thread % 8 + 2;
+        for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) { const float4 v = s_near[at + y * 12 + x]; if (v.a > 0) { m1 += v.rgb; m2 += v.rgb * v.rgb; n += 1; } }
+    } else for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
         int2 q = px + int2(x, y); if (any(q < 0) || any(q >= size)) continue;
         float4 gq = t_geo.Load(int3(q, 0)); if (gq.w <= 0) continue;
         if (abs(gq.w - geo.w) < 0.06 * geo.w && dot(gq.xyz, geo.xyz) > 0.85) alike += 1;
@@ -145,11 +149,37 @@ void temporal(uint3 id : SV_DispatchThreadID)
         float a = 1 / (len + 1);
         color = lerp(hist.rgb, raw, a); moments = lerp(mom, moments, a);
     }
-    len = min(len + 1, float(p_b));
+    len = min(len + 1, float(p_b & 0xffff));
     float var = max(0, moments.y - moments.x * moments.x);
     if (len < 4) var = max(var, Luma(sd * sd));
+    // Young: where little light gets in, most of the first rays find none, and 25 that found none have no spread: the filter took such a pixel for certainly black and
+    // let in nothing of what the lit ones beside it share out. Newly seen walls came up as bright dots with black between them, then as blotches (issue 37). So while
+    // the history is short the spread is taken from much further out, one in a dozen of the pixels up to 13 away. Times
+    // 64, because the white spots were shared out before (spots_take): 25 pixels hold the same sample, and the rounds of the filter would take them for 25 samples. In effect the
+    // brightness stops nothing at first, only the surfaces do. Error and grain of the first frame: a half and a quarter of what they were (rt_test -young).
+    [branch] if (len < float((p_b >> 16) & 0xff)) {
+        float s1 = m1.x * 0.2126 + m1.y * 0.7152 + m1.z * 0.0722, s2 = Luma(sd * sd) + s1 * s1; s1 *= n; s2 *= n;
+        for (int i = 0; i < 16; ++i) { const int2 q = px + kWide[i]; if (any(q < 0) || any(q >= size) || t_geo.Load(int3(q, 0)).w <= 0) continue; const float l = Luma(Signal(q)); s1 += l; s2 += l * l; n += 1; }
+        s1 /= n; var = max(var, (s2 / n - s1 * s1) * float(p_b >> 24));
+    }
     u_0[px] = float4(color, len); u_1[px] = float4(moments, seen);
     u_2[px] = float4(color, scatter ? -max(var / len, 1e-6) : var / len);
+}
+[numthreads(8, 8, 1)]
+void temporal(uint3 id : SV_DispatchThreadID) { Temporal(id.xy, 0, false); }
+// The same for the sun's shadows: the pixels around are read once for the group instead of 25 times a pixel (StarMrGamer, pull request 24: a third less for this step on
+// a Radeon and on an RTX 5090). The indirect light and the lamps have more to compare and keep to the plain reads: this way they were slower on both.
+[numthreads(8, 8, 1)]
+void temporal_sun(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
+{
+    const int2 corner = int2(group.xy * 8) - 2, size = PassSize();
+    for (uint t = thread; t < 144; t += 64) {
+        const int2 q = corner + int2(t % 12, t / 12); float4 v = 0;
+        if (all(q >= 0) && all(q < size) && t_geo.Load(int3(q, 0)).w > 0) v = float4(Signal(q), 1);
+        s_near[t] = v;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    Temporal(id.xy, thread, true);
 }
 
 // White spots. One ray in a hundred of the indirect light finds something very bright, and that sample is a white spot for as long as the history is short.
@@ -208,6 +238,23 @@ void change(uint3 id : SV_DispatchThreadID)
 }
 
 static const float kTap[3] = { 3.0 / 8, 1.0 / 4, 1.0 / 16 };   // the B3 spline's 5 taps
+struct Round { int2 px, size; float4 geo; float3 pos, ray0, rayX, rayY; float lum, lumScale; bool scatter; float3 sum; float varSum, wSum; };   // atrous: the pixel, and what its taps have brought
+void Tap(inout Round r, int dx, int dy)
+{
+    if (!dx && !dy) return;
+    int2 q = r.px + int2(dx, dy) * (int)p_b; if (any(q < 0) || any(q >= r.size)) return;
+    float4 gq = t_geo.Load(int3(q, 0)); if (gq.w <= 0) return;
+    float4 cq = t_a.Load(int3(q, 0)); const bool tangle = cq.a < 0; cq.a = abs(cq.a);
+    float3 off = normalize(r.ray0 + r.rayX * q.x + r.rayY * q.y) * gq.w - r.pos;
+    // same plane: the neighbour lies in the surface's plane (to within a slope, since the normals may be bump-mapped ones)
+    float nn = saturate(dot(r.geo.xyz, gq.xyz)); nn *= nn; nn *= nn; nn *= nn; nn *= nn; nn *= nn;   // to the 32nd power
+    float w = kTap[abs(dx)] * kTap[abs(dy)], apart = abs(Luma(cq.rgb) - r.lum) * r.lumScale;
+    // scatter: like distance; other scatter in full, a plain surface behind or below it a little unless it faces the same way. The first two rounds
+    // average whatever they find (the spread of single rays says nothing yet), the wider ones keep to the like in brightness.
+    if (r.scatter) w *= max(tangle ? 1 : 0.15, nn) * exp(-abs(gq.w - r.geo.w) / (0.12 * r.geo.w) - (p_b >= 4 ? apart : 0));   // (from the eye, blades side by side in a tuft are a tenth or two of the way apart)
+    else w *= nn * exp(-abs(dot(r.geo.xyz, off)) / (0.25 * length(off) + 0.001 * r.geo.w) - apart);
+    r.sum += cq.rgb * w; r.varSum += cq.a * w * w; r.wSum += w;
+}
 [numthreads(8, 8, 1)]
 void atrous(uint3 id : SV_DispatchThreadID)
 {
@@ -229,24 +276,15 @@ void atrous(uint3 id : SV_DispatchThreadID)
     // unprojections here instead of one a tap
     float3 ray0 = Unproject(NdcOf(0.5), 1) - g_cameraPos, rayX = (Unproject(NdcOf(float2(1.5, 0.5)), 1) - g_cameraPos - ray0) * p_a, rayY = (Unproject(NdcOf(float2(0.5, 1.5)), 1) - g_cameraPos - ray0) * p_a;
     float3 pos = normalize(ray0 + rayX * px.x + rayY * px.y) * geo.w; float lum = Luma(c.rgb);   // (relative to the camera)
-    float3 sum = c.rgb * (kTap[0] * kTap[0]); float varSum = c.a * (kTap[0] * kTap[0]) * (kTap[0] * kTap[0]), wSum = kTap[0] * kTap[0];
-    for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) {
-        if (!dx && !dy) continue;
-        int2 q = px + int2(dx, dy) * (int)p_b; if (any(q < 0) || any(q >= size)) continue;
-        float4 gq = t_geo.Load(int3(q, 0)); if (gq.w <= 0) continue;
-        float4 cq = t_a.Load(int3(q, 0)); const bool tangle = cq.a < 0; cq.a = abs(cq.a);
-        float3 off = normalize(ray0 + rayX * q.x + rayY * q.y) * gq.w - pos;
-        // same plane: the neighbour lies in the surface's plane (to within a slope, since the normals may be bump-mapped ones)
-        float nn = saturate(dot(geo.xyz, gq.xyz)); nn *= nn; nn *= nn; nn *= nn; nn *= nn; nn *= nn;   // to the 32nd power
-        float w = kTap[abs(dx)] * kTap[abs(dy)], apart = abs(Luma(cq.rgb) - lum) * lumScale;
-        // scatter: like distance; other scatter in full, a plain surface behind or below it a little unless it faces the same way. The first two rounds
-        // average whatever they find (the spread of single rays says nothing yet), the wider ones keep to the like in brightness.
-        if (scatter) w *= max(tangle ? 1 : 0.15, nn) * exp(-abs(gq.w - geo.w) / (0.12 * geo.w) - (p_b >= 4 ? apart : 0));   // (from the eye, blades side by side in a tuft are a tenth or two of the way apart)
-        else w *= nn * exp(-abs(dot(geo.xyz, off)) / (0.25 * length(off) + 0.001 * geo.w) - apart);
-        sum += cq.rgb * w; varSum += cq.a * w * w; wSum += w;
-    }
-    float v = varSum / (wSum * wSum); sum /= wSum;
-    u_0[px] = float4(sum, scatter ? -max(v, 1e-6) : v);
+    Round r; r.px = px; r.size = size; r.geo = geo; r.pos = pos; r.ray0 = ray0; r.rayX = rayX; r.rayY = rayY; r.lum = lum; r.lumScale = lumScale; r.scatter = scatter;
+    r.sum = c.rgb * (kTap[0] * kTap[0]); r.varSum = c.a * (kTap[0] * kTap[0]) * (kTap[0] * kTap[0]); r.wSum = kTap[0] * kTap[0];
+    // The rounds after the first take 3 x 3 taps instead of 5 x 5, 8 instead of 24, with next to no difference in the picture: each of them starts from what the
+    // round before it has averaged (StarMrGamer, pull request 30). Not the sun's shadow (p_d bit 2), most of whose pixels have left above.
+    // Two loops of fixed size: one loop whose size is looked up costs the first round a tenth.
+    [branch] if (!(p_d & 4) && p_b >= 2) { for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) Tap(r, dx, dy); }
+    else { for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) Tap(r, dx, dy); }
+    float v = r.varSum / (r.wSum * r.wSum);
+    u_0[px] = float4(r.sum / r.wSum, scatter ? -max(v, 1e-6) : v);
 }
 
 // Another denoiser's picture (AMD's Ray Regeneration) at this filter's brightness. Over there a stretch of ground loses up to a tenth of its

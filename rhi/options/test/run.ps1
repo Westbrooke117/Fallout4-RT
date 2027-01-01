@@ -14,13 +14,13 @@ $ini = Join-Path $Out 'f4rhi.ini'; if (Test-Path $ini) { Remove-Item $ini -Confi
 cmd /c ('"' + $vs + '\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /std:c++17 /O2 /MT /EHsc /W4 "' + $here + '\options_test.cpp" /Fo"' + $Out + '\\" /Fe"' + $Out + '\options_test.exe"')
 if ($LASTEXITCODE) { throw "build failed ($LASTEXITCODE)" }
 $exe = Join-Path $Out 'options_test.exe'; $failed = 0
-foreach ($n in 'F4RHI_DLSS', 'F4RHI_GODRAYS_SCALE', 'F4RHI_SHADOWS', 'F4RHI_PLAYERSHADOW', 'F4RHI_INI') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }
+foreach ($n in 'F4RHI_DLSS', 'F4RHI_RTREFLECT', 'F4RHI_GODRAYS_SCALE', 'F4RHI_SHADOWS', 'F4RHI_PLAYERSHADOW', 'F4RHI_INI') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }
 $env:F4RHI_GI = '1'; $env:F4RHI_TESTONLY = '7'
 & $exe 1; if ($LASTEXITCODE) { $failed++ }
 Add-Content -Path $ini -Value 'SomethingElse=5' -Encoding ascii
 & $exe 2; if ($LASTEXITCODE) { $failed++ }
 $text = Get-Content $ini -Raw
-if ($text -notmatch 'SomethingElse=5' -or $text -notmatch 'F4RHI_PLAYERSHADOW=1' -or $text -notmatch 'F4RHI_DLSS=balanced' -or $text -notmatch 'F4RHI_GI=restir') { Write-Host 'FAIL: f4rhi.ini after phase 2 lacks a line'; $failed++ }
+if ($text -notmatch 'SomethingElse=5' -or $text -notmatch 'F4RHI_PLAYERSHADOW=1' -or $text -notmatch 'F4RHI_RTREFLECT=metal' -or $text -notmatch 'F4RHI_GI=restir') { Write-Host 'FAIL: f4rhi.ini after phase 2 lacks a line'; $failed++ }
 $env:F4RHI_INI = '0'
 & $exe 3; if ($LASTEXITCODE) { $failed++ }
 if ((Get-Content $ini -Raw) -ne $text) { Write-Host 'FAIL: f4rhi.ini changed under F4RHI_INI=0'; $failed++ }
