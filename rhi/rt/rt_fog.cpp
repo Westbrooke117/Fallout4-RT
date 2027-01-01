@@ -1,5 +1,6 @@
 // See rt_fog.h. The shader headers come from rhi\build.ps1 / rhi\rt\test\build.ps1 in rhi\out\rt\.
 #include "rt_fog.h"
+#include <cmath>
 #include <cstring>
 #include "rt_fog_light_cs.h"
 #include "rt_fog_sum_cs.h"
@@ -27,13 +28,13 @@ void FogLight::Render(ID3D12GraphicsCommandList4* list, Passes& host, const Cons
 {
     if (!Ready()) return;
     if (reset) reset_ = true;
-    for (int i = 0; i < 4 && !reset_; i += 2) if (std::memcmp(&rows_[0][i], &c.fog[0][i], 4)) reset_ = true;   // the slices lie elsewhere (row 41: x and z)
+    for (int i = 0; i < 4 && !reset_; i += 2) if (!(std::fabs(c.fog[0][i] - rows_[0][i]) <= 0.01f * std::fabs(rows_[0][i]))) reset_ = true;   // the slices lie elsewhere (row 41: x and z). Less than that is the weather on its way, a little every frame, and moves them by a fraction of a slice
     std::memcpy(rows_, c.fog, sizeof rows_);
     auto turn = [&](ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b) {
         D3D12_RESOURCE_BARRIER x = {}; x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; x.Transition.pResource = r; x.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; x.Transition.StateBefore = a; x.Transition.StateAfter = b; list->ResourceBarrier(1, &x); };
     ID3D12Resource* const last = light_[cur_].Get(); cur_ ^= 1; ID3D12Resource* const now = light_[cur_].Get();
     { ID3D12Resource* in[6] = { nullptr, nullptr, last }; ID3D12Resource* out[3] = { now };
-      turn(now, kRead, kWrite); host.Custom(list, psoLight_.Get(), "fog light", W, H * D, in, out, (reset_ ? 0u : 1u) | (missesDark ? 2u : 0u), history, true); turn(now, kWrite, kRead); }
+      turn(now, kRead, kWrite); host.Custom(list, psoLight_.Get(), "fog light", W, H * D, in, out, (reset_ ? 0u : 1u) | (missesDark ? 2u : 0u) | (sunIn ? 4u : 0u), history, true); turn(now, kWrite, kRead); }
     { ID3D12Resource* in[6] = { nullptr, nullptr, now }; ID3D12Resource* out[3] = { sum_.Get() };
       turn(sum_.Get(), kRead, kWrite); host.Custom(list, psoSum_.Get(), "fog sum", W, H, in, out, 0, 0, false); turn(sum_.Get(), kWrite, kRead); }
     reset_ = false;

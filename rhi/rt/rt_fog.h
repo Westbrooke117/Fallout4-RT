@@ -27,6 +27,7 @@ public:
     bool Ready() const { return sum_ != nullptr; }
     UINT history = 12;          // most frames a cell's light is averaged over (two rays each)
     bool missesDark = true;     // a ray that meets nothing meets no light (a room without a sky); false: the ambient, as the indirect light has it
+    bool sunIn = false;         // the sun or the moon shines in (a room lit as if out of doors): c.sunColor from c.toSun lights the air and the surfaces round it
     void Reset() { reset_ = true; }   // nothing of last frame's volume is to be used
     void Render(ID3D12GraphicsCommandList4* list, Passes& host, const Constants& c, bool reset);   // two dispatches, "fog light" and "fog sum" to host.mark
     ID3D12Resource* Result() const { return sum_.Get(); }            // W x H * D, RGBA16F, NON_PIXEL_SHADER_RESOURCE: x the lit share up to the far edge of the slice

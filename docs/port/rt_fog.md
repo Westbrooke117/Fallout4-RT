@@ -20,20 +20,23 @@ they should be, and the fog is the brightest thing in the room.
 
 ## What is done
 
-For a frame in a room (sky mode 1, or 2: a room that shows the sky), with the indirect light running:
+For a frame in a room (sky mode 1; 2, a room that shows the sky; or 3, a room lit as if out of doors), with the indirect light running:
 
 1. The fog's colours are taken out of the constants on their way to the card. How thick it is stays: what is far off still fades, to black.
    The scene's clear goes to black too; it is told from other clears by its colour.
 2. The light in the air is traced: 128 x 72 tiles of the picture by 24 slices along the view, closer together near the eye. Each cell
-   sends two rays a frame, shaded as the indirect light's are, and asks one lamp with a shadow ray each time; averaged over up to
-   12 frames, looked up where the camera's movement took the cell. A cell behind a surface keeps what was known of it.
+   sends two rays a frame, shaded as the indirect light's are, and asks one lamp with a shadow ray each time (in a
+   room lit as if out of doors the sun or the moon too, for the air and for what the rays meet);
+   averaged over up to 12 frames, looked up where the camera's movement took the cell. A cell behind a surface keeps what was known of it.
 3. Down each column the lit share of all fog up to there is summed.
 4. Once the scene is drawn, before the image-space effects, a full-screen pass adds the fog the game would have added, times that share.
 
 **Full light** is the room's ambient light, or the fog's own colour if that is brighter. The share stops at 1: the fog is never brighter than
 the game's, and where there is light it is the game's. It keeps the game's colour; the lamps' colours do not tint it.
 
-Out of doors, and in rooms lit as if out of doors (sky mode 3), nothing changes. If a frame was begun this way and the volume could not be
+Out of doors nothing changes. Rooms lit as if out of doors (the cell's flag "use sky lighting": the Museum of Freedom, East Boston
+Preparatory School and 22 more of the game's 1,194) have their fog's colours from the weather, which moves them and the fog's reach a
+little every frame; the average over the frames goes on through that. If a frame was begun this way and the volume could not be
 traced, step 4 adds the game's fog whole; so it does with the background of a cell that has no fog.
 
 | Switch | Values | |

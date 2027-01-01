@@ -2,11 +2,12 @@
 // fixed colour, whether the air in between is lit or not: a dark tunnel turns grey. Here the air itself is asked: a volume of
 // 128 x 72 tiles by 24 slices along the view (rt_fog.hlsli), and in each cell the light that arrives there from all sides.
 //   fog_light (FOG_W x FOG_H * FOG_D)  a cell's light: a ray in a random direction, shaded as the indirect light's rays are, and one
-//                                      lamp with its shadow ray, from a random point of the cell this side of what the picture
+//                                      lamp and the sun with a shadow ray each, from a random point of the cell this side of what the picture
 //                                      shows there; averaged over the frames, looked up where the camera's movement took the cell
 //   fog_sum   (FOG_W x FOG_H)          down each column of slices: the lit share of all fog up to there
 // Both run through rtp::Passes::Custom (rt_fog.cpp). p_a: 1 last frame's volume is there; 2 a ray that meets nothing meets no light
-// (a room without a sky; else the cell's ambient, as the indirect light has it). p_b: most frames in the average.
+// (a room without a sky; else the cell's ambient, as the indirect light has it); 4 the sun or the moon shines in (RT_FLAG_SUN is off
+// indoors: what a plain room has for a sun is a lamp without a place). p_b: most frames in the average.
 #define RT_CACHE_UPDATE   // Shade(): no screen-space sources (t_a and the rest are this pass's own)
 #include "rt_gi.hlsl"
 #define FOG_ROW(i) g_fog[i]
@@ -38,15 +39,27 @@ float3 AirLamp(float3 at, float u0, float u1)
     RtLight l = g_lights[pick]; l.flags |= RT_LIGHT_FLAT; float3 light = LightAt(l, at, 0, to, dist);
     return light * (0.25 * step * sum / mine) * Visibility(at, to, 0, max(dist - min(16, 0.25 * dist), 0));
 }
+// The sun's or the moon's light in the air, likewise (rooms that the sky lights: it comes in by windows and broken roofs).
+float3 AirSun(float3 at, float2 u)
+{
+    return (p_a & 4) ? g_sunColor * 0.25 * Visibility(at, SunSample(u), 0, g_shadowRayLength) : 0;
+}
+// What a surface the sun shines on sends back: Shade() leaves it out without RT_FLAG_SUN.
+float3 SunBack(float3 at, RtHit h, float2 u)
+{
+    const float nl = dot(h.normal, g_toSun); if (!(p_a & 4) || (g_flags & RT_FLAG_SUN) || nl <= 0) return 0;
+    return Thrown(h.albedo) * g_sunColor * nl * Visibility(at + h.normal * g_rayBias, SunSample(u), 0, g_shadowRayLength);
+}
 float3 AirLight(uint2 seed, uint k, float3 at, float full)
 {
     uint r = Pcg(seed.x + Pcg(seed.y + Pcg(k))), r2 = Pcg(r);
     float z = 1 - 2 * ((r & 0xffff) + 0.5) / 65536, a = ((r >> 16) + 0.5) / 65536 * 6.2831853, s = sqrt(saturate(1 - z * z)); float3 d = float3(s * cos(a), s * sin(a), z);
+    const uint r3 = Pcg(r2); const float2 inSun = float2((r3 & 0xffff) + 0.5, (r3 >> 16) + 0.5) / 65536;
     RtHit h; float3 c = 0;
-    if (Closest(at, d, 0, g_giRayLength, h)) { if (!h.back) c = Shade(seed, k, at + d * h.t, d, h); }   // (the back of a wall: the ray looks at the room from outside)
+    if (Closest(at, d, 0, g_giRayLength, h)) { if (!h.back) c = Shade(seed, k, at + d * h.t, d, h) + SunBack(at + d * h.t, h, inSun); }   // (the back of a wall: the ray looks at the room from outside)
     else if (!(p_a & 2)) c = Sky(d);
     float l = Luma(c), most = 6 * full; if (l > most) c *= most / l;   // (full light is as much as the fog takes: one very bright sample would only flicker)
-    return c + AirLamp(at, ((r2 & 0xffff) + 0.5) / 65536, ((r2 >> 16) + 0.5) / 65536);
+    return c + AirLamp(at, ((r2 & 0xffff) + 0.5) / 65536, ((r2 >> 16) + 0.5) / 65536) + AirSun(at, inSun);
 }
 // Last frame's volume (t_a) at a point; a: how many frames it holds, 0: nothing there.
 float4 Before(float3 at)

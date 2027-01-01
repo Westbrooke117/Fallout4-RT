@@ -6129,7 +6129,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         const bool fogNow = own && (want & 2) && FogLightWanted(); if (fogNow) rtp::FogRows(fogl.rows, cam.posAdjust[2], f.c.fog);
         if (own) rn.passes.Begin(rt.list.Get(), f);
         if (cacheNow) rn.cache.Update(rt.list.Get(), rn.passes);   // before either indirect pass shades a hit
-        if (fogNow) FogLightRun12(rt.list.Get(), f.c, !continued || jumped);   // the light in the air of this room
+        if (fogNow) FogLightRun12(rt.list.Get(), f.c, !continued || jumped, haveSun);   // the light in the air of this room
         if (want & 1) rn.passes.Shadow(rt.list.Get());
         if ((want & 2) && !rn.useRestir) rn.passes.Gi(rt.list.Get());
         if ((want & 2) && rn.useRestir) {   // ReSTIR GI in place of Gi(), before End: with NRD on, its denoiser hook hands the reservoirs' light to rn.passes.NrdRadiance

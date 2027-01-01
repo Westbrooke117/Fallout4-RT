@@ -11,8 +11,9 @@
 //      game would have added, times the lit share.
 // Whether a frame is done so is settled before it begins (FogLightTick) and holds for all of it; a frame so begun whose
 // volume could not be traced gets the game's fog back whole from step 3.
-// Rooms only: sky mode 1, and 2 with the sky showing (there a ray that meets nothing meets the sky, and the background is the sky's).
-// Out of doors, and in rooms lit as if out of doors (mode 3), the fog is the game's, F4RHI_FOG_* and F4RHI_AIR.
+// Rooms only: sky mode 1, and 2 and 3 with the sky showing (there a ray that meets nothing meets the sky, and the background is the
+// sky's). Mode 3 is a room lit as if out of doors: its fog has the weather's colours, and the sun or the moon shines in.
+// Out of doors (mode 3 without the room's flag) the fog is the game's, F4RHI_FOG_* and F4RHI_AIR.
 #include "rt_fog.h"
 #include "../out/fog_hlsli.h"   // kFogHlsli: the text of rt_fog.hlsli (build.ps1)
 #include "rt_fog_apply.h"       // kFogApply, kFogApplyMain: the pixel shader of step 3
@@ -27,7 +28,7 @@ struct FogLightGame {
 };
 static FogLightGame fogl;
 
-static int SkyMode()   // TES (0x145aa4288) -> pSky +0x98 -> eMode +0x36c: 1 a room, 2 a room that shows the sky, 3 out of doors or lit as if; 0: cannot be read
+static int SkyMode()   // TES (0x145aa4288) -> pSky +0x98 -> eMode +0x36c: 1 a room, 2 a room that shows the sky, 3 out of doors or a room lit as if; 0: cannot be read
 {
     __try {
         const char* tes = *reinterpret_cast<const char* const*>(reinterpret_cast<const char*>(GetModuleHandleA(nullptr)) + 0x5aa4288);
@@ -50,10 +51,10 @@ static void FogLightTick()
     }
     auto lately = [](UINT64 frame) { return frame && g_presentIndex + 1 - frame <= 2; };   // last frame, whichever side of the counter's step this call is on
     fogl.mode = asked ? SkyMode() : 0;
-    const bool ready = asked && fogl.compiled.load() == 2 && fogl.volume.Ready() && fogl.litSrv, room = ready && (fogl.mode == 1 || fogl.mode == 2) && InRoom() && !classic::NoHaze();
+    const bool ready = asked && fogl.compiled.load() == 2 && fogl.volume.Ready() && fogl.litSrv, room = ready && fogl.mode != 0 && InRoom() && !classic::NoHaze();
     fogl.now = room && lately(rn.okAt) && (rn.result & 2) && lately(fogl.stageAt);   // the indirect light ran and step 3 was reached last frame: both will be there for this one
     if (fogl.compiled.load() == 3) { Log("fog light: the shader -> 0x%08lx %s; the game's fog stays", fogl.hr, fogl.err ? (const char*)fogl.err->GetBufferPointer() : ""); fogl.failed = true; fogl.now = false; return; }
-    const int state = !asked ? 0 : fogl.now ? 1 : 2; if (state != said && state != 2) { said = state; Log("fog light (F4RHI_FOGLIGHT): %s", state ? fogl.mode == 1 ? "on: the fog in this room has the light that reaches it" : "on: the fog in this room has the light that reaches it, the sky's too" : "off: the game's fog"); }
+    const int state = !asked ? 0 : fogl.now ? 1 : 2; if (state != said && state != 2) { said = state; Log("fog light (F4RHI_FOGLIGHT): %s", state ? fogl.mode == 1 ? "on: the fog in this room has the light that reaches it" : fogl.mode == 2 ? "on: the fog in this room has the light that reaches it, the sky's too" : "on: the fog in this room has the light that reaches it, the sky's and the sun's too" : "off: the game's fog"); }
 }
 // The per-frame constants on their way to the card: `range` is row 41. True: done with them.
 static bool FogLightRows(float* range)
@@ -87,11 +88,12 @@ static void FogLightInit(ID3D12Device5* device, ID3D12RootSignature* root)
 }
 static bool FogLightWanted() { return fogl.now && fogl.rowsAt == g_presentIndex + 1; }
 // On the passes' list, between Begin (the rows are in its constants) and End.
-static void FogLightRun12(ID3D12GraphicsCommandList4* list, const rtp::Constants& c, bool reset)
+static void FogLightRun12(ID3D12GraphicsCommandList4* list, const rtp::Constants& c, bool reset, bool haveSun)
 {
     static UINT64 space = 0; if (space != g_spaceFrame + 1) { space = g_spaceFrame + 1; reset = true; }   // another room
     if (fogl.tracedAt + 1 != g_presentIndex + 1) reset = true;
-    fogl.volume.missesDark = fogl.mode == 1; fogl.volume.Render(list, rn.passes, c, reset);
+    fogl.volume.missesDark = fogl.mode == 1; fogl.volume.sunIn = fogl.mode == 3 && haveSun && (c.sunColor[0] > 0 || c.sunColor[1] > 0 || c.sunColor[2] > 0);
+    fogl.volume.Render(list, rn.passes, c, reset);
     ID3D12Resource* const from = fogl.volume.Result(); ID3D12Resource* const to = fogl.lit12.Get();
     Transition(from, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE); Transition(to, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
     list->CopyResource(to, from);
